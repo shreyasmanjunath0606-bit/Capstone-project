@@ -22,3 +22,4 @@
 |    |            |               |              | avg_order_value_inr       0 |                                                                             |
 |    |            |               |              | refund_requested          0 |                                                                             |
 |    |            |               |              | dtype: int64                |                                                                             |
+I used median for restaurant_rating because it is less sensitive to outliers, and mean for customer_age because it provides a better measure of central tendency for the given data.Deleting the outliers would affect the mean which could lead to a loss of important information and potentially bias the analysis.

@@ -102,4 +102,40 @@ if not file_path.exists() or file_path.stat().st_size == 0:
         )
 
     file_path.write_text("".join(content), encoding="utf-8")
+
+def clear_orders(df: pd.DataFrame) -> pd.DataFrame:
     
+    df = df.drop_duplicates()
+    df["restaurant_rating"] = df["restaurant_rating"].fillna(df["restaurant_rating"].median())
+    df["customer_age"] = df["customer_age"].fillna(df["customer_age"].mean())
+    file_path = Path(r"D:\AI_Projects\capstone\docs\data_audit.md")
+
+    sentence = (
+    "I used median for restaurant_rating because it is less sensitive "
+    "to outliers, and mean for customer_age because it provides a "
+    "better measure of central tendency for the given data."
+    "Deleting the outliers would affect the mean which could lead to a loss of important information and potentially bias the analysis."
+    )
+
+    existing_text = (
+        file_path.read_text(encoding="utf-8")
+        if file_path.exists()
+        else ""
+    )
+
+    if sentence not in existing_text:
+        with file_path.open("a", encoding="utf-8") as file:
+            file.write(f"\n{sentence}\n")
+
+    df["order_date"] = pd.to_datetime(df["order_date"], format="%d-%m-%Y")
+    Q3 = df["order_value_inr"].quantile(0.75)
+    Q1 = df["order_value_inr"].quantile(0.25)
+    IQR = Q3 - Q1
+    df["is_high_value_order"] = df["order_value_inr"] > (Q3 + IQR*1.5)
+    return df
+
+processed_dir = Path(r"D:\AI_Projects\capstone\data\processed")
+processed_dir.mkdir(parents=True, exist_ok=True)
+
+cleaned_orders = clear_orders(orders)
+cleaned_orders.to_csv(processed_dir / "processed_orders.csv", index=False)
