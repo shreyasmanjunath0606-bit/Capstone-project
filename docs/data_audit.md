@@ -1,0 +1,24 @@
+|    | Shape      | Information   |   Duplicates | Missing Values              | Description                                                                 |
+|---:|:-----------|:--------------|-------------:|:----------------------------|:----------------------------------------------------------------------------|
+|  0 | (4080, 21) |               |           80 | order_id                  0 | order_hour  items_count  ...  avg_order_value_inr  refund_requested         |
+|    |            |               |              | customer_id               0 | count  4080.000000  4080.000000  ...          4080.000000       4080.000000 |
+|    |            |               |              | order_date                0 | mean     17.283333     3.589216  ...           370.720343          0.106863 |
+|    |            |               |              | order_hour                0 | std       3.780392     1.583620  ...           184.174252          0.308977 |
+|    |            |               |              | city                      0 | min      10.000000     1.000000  ...           156.000000          0.000000 |
+|    |            |               |              | city_tier                 0 | 25%      14.000000     2.000000  ...           262.000000          0.000000 |
+|    |            |               |              | cuisine_category          0 | 50%      18.000000     3.000000  ...           298.500000          0.000000 |
+|    |            |               |              | membership_level          0 | 75%      20.000000     5.000000  ...           355.000000          0.000000 |
+|    |            |               |              | payment_mode              0 | max      23.000000     9.000000  ...           963.000000          1.000000 |
+|    |            |               |              | weather                   0 |                                                                             |
+|    |            |               |              | items_count               0 | [8 rows x 12 columns]                                                       |
+|    |            |               |              | order_value_inr           0 |                                                                             |
+|    |            |               |              | delivery_distance_km      0 |                                                                             |
+|    |            |               |              | promised_eta_min          0 |                                                                             |
+|    |            |               |              | actual_delivery_min       0 |                                                                             |
+|    |            |               |              | restaurant_rating       169 |                                                                             |
+|    |            |               |              | customer_age            195 |                                                                             |
+|    |            |               |              | customer_tenure_days      0 |                                                                             |
+|    |            |               |              | orders_last_90d           0 |                                                                             |
+|    |            |               |              | avg_order_value_inr       0 |                                                                             |
+|    |            |               |              | refund_requested          0 |                                                                             |
+|    |            |               |              | dtype: int64                |                                                                             |
