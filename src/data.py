@@ -138,4 +138,4 @@ processed_dir = Path(r"D:\AI_Projects\capstone\data\processed")
 processed_dir.mkdir(parents=True, exist_ok=True)
 
 cleaned_orders = clear_orders(orders)
-cleaned_orders.to_csv(processed_dir / "processed_orders.csv", index=False)
+cleaned_orders.to_csv(processed_dir / "orders_clean.csv", index=False)

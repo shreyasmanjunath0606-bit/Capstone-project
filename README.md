@@ -62,3 +62,8 @@ touch README.md
 touch requirements.txt
 
 
+Part A:
+So far, I have set up the project structure and Python environment, generated synthetic food delivery orders, support tickets, and policy documents, and explored the order data. I checked data types, missing values, duplicates, summary statistics, and outliers, then examined correlations with refund requests and compared refund rates across city tiers, payment modes, and weather conditions. I also implemented cleaning steps to remove duplicates, fill missing ratings and ages, convert order dates, and flag high-value orders.
+
+I have worked on feature engineering to capture order timing, delivery delays, value per item, and delivery-distance bands. I encoded membership levels using their intended hierarchy and used one-hot encoding for categorical columns. I documented preprocessing decisions and findings, listed the project’s dependencies, and retained identifiers and the refund target for later use. Model training and evaluation are the next stage, with scaling deferred until the training data is separated from the test data.
+

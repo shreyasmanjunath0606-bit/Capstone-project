@@ -25,3 +25,14 @@
 I used median for restaurant_rating because it is less sensitive to outliers, and mean for customer_age because it provides a better measure of central tendency for the given data.
 
 Deleting the outliers would affect the mean which could lead to a loss of important information and potentially bias the analysis.
+
+
+The edges are 0 to 7, 7 to 12, and 12 till the end. 
+This is considered because till 7 km is considered close, and from 9 to 12, it's like medium distance. After 12 km, that almost takes an hour to travel.
+
+Alphabetical integer encoding would assign Basic = 0, Gold = 1, and Silver = 2, incorrectly placing Silver above Gold. An explicit mapping of Basic = 0, Silver = 1, and Gold = 2 preserves the intended membership hierarchy.
+
+The original `customer_id` and `order_id` columns are retained for later joins, and `refund_requested` is retained as the target; these columns are excluded from model inputs. Scaling is deferred to Part B and fitted only on the training data, so test-set values do not influence the scaling parameters.
+
+As a known simplification, cleaning and segmentation statistics in Parts A and B are computed on all rows by design. This allows test-set information to influence preprocessing, so the overall evaluation is not fully isolated from the test set.
+I used median for restaurant_rating because it is less sensitive to outliers, and mean for customer_age because it provides a better measure of central tendency for the given data.Deleting the outliers would affect the mean which could lead to a loss of important information and potentially bias the analysis.
