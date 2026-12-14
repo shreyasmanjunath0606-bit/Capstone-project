@@ -167,3 +167,21 @@ print(
     f"\nChampion by 5-fold CV average precision: {champion_name} "
     f"({champion_search.best_score_:.3f})"
 )
+
+champion_probs = champion_search.best_estimator_.predict_proba(X_test)[:, 1]
+threshold_rows = []
+for threshold in (0.2, 0.3, 0.4, 0.5):
+    flagged = champion_probs >= threshold
+    tn, fp, fn, tp = confusion_matrix(y_test, flagged, labels=[0, 1]).ravel()
+    threshold_rows.append({
+        "Threshold": threshold,
+        "TN": tn, "FP": fp, "FN": fn, "TP": tp,
+        "Precision": precision_score(y_test, flagged, zero_division=0),
+        "Recall": recall_score(y_test, flagged, zero_division=0),
+        "F1": f1_score(y_test, flagged, zero_division=0),
+        "Cost (INR)": 15 * fp + 120 * fn,
+    })
+
+print(pd.DataFrame(threshold_rows).round(4).to_markdown(index=False))
+cheapest = min(threshold_rows, key=lambda row: row["Cost (INR)"])
+print(f"Lowest-cost threshold: {cheapest['Threshold']}")
