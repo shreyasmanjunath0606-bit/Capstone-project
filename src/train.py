@@ -4,9 +4,9 @@ from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
-    roc_auc_score, confusion_matrix
+    roc_auc_score, average_precision_score, confusion_matrix
 )
-from sklearn.model_selection import train_test_split,StratifiedKFold, cross_val_score
+from sklearn.model_selection import train_test_split,StratifiedKFold, cross_val_score, GridSearchCV,RandomizedSearchCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.ensemble import RandomForestClassifier
@@ -113,3 +113,57 @@ for name, pipeline in models.items():
 
 results = pd.DataFrame(rows).round(3)
 print(results.to_markdown(index=False))
+
+rf_param_grid = {
+    "randomforestclassifier__n_estimators": [ 100, 150],
+    "randomforestclassifier__max_depth": [ 10, 20],
+}
+xgb_param_distributions = {
+    "xgbclassifier__n_estimators": [100, 150],
+    "xgbclassifier__max_depth": [5, 7],
+    "xgbclassifier__learning_rate": [0.03, 0.1],
+}
+
+gs = GridSearchCV(
+    estimator=models["Random Forest"],
+    param_grid=rf_param_grid,
+    scoring="average_precision",
+    cv=5,
+    n_jobs=-1,
+)
+rs = RandomizedSearchCV(
+    estimator=models["XGBoost"],
+    param_distributions=xgb_param_distributions,
+    n_iter=10,
+    scoring="average_precision",
+    cv=5,
+    random_state=42,
+    n_jobs=-1,
+)
+
+gs.fit(X_train, y_train)
+rs.fit(X_train, y_train)
+
+print(f"Grid search candidates: {len(gs.cv_results_['params'])}")
+print(f"Randomized search candidates: {len(rs.cv_results_['params'])}")
+
+for name, search in (("Random Forest", gs), ("XGBoost", rs)):
+    tuned_model = search.best_estimator_
+    test_predictions = tuned_model.predict(X_test)
+    test_probabilities = tuned_model.predict_proba(X_test)[:, 1]
+    print(f"\n{name} best parameters: {search.best_params_}")
+    print(f"{name} best 5-fold CV average precision: {search.best_score_:.3f}")
+    print(f"{name} test average precision: {average_precision_score(y_test, test_probabilities):.3f}")
+    print(f"{name} test ROC AUC: {roc_auc_score(y_test, test_probabilities):.3f}")
+    print(f"{name} test precision: {precision_score(y_test, test_predictions, zero_division=0):.3f}")
+    print(f"{name} test recall: {recall_score(y_test, test_predictions, zero_division=0):.3f}")
+    print(f"{name} test F1: {f1_score(y_test, test_predictions, zero_division=0):.3f}")
+
+champion_name, champion_search = max(
+    (("Random Forest", gs), ("XGBoost", rs)),
+    key=lambda item: item[1].best_score_,
+)
+print(
+    f"\nChampion by 5-fold CV average precision: {champion_name} "
+    f"({champion_search.best_score_:.3f})"
+)
