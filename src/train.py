@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
+from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
@@ -13,7 +16,7 @@ from sklearn.ensemble import RandomForestClassifier
 from xgboost import XGBClassifier
 
 data = pd.read_csv(
-    r"D:\AI_Projects\capstone\data\processed\orders_model.csv"
+    Path(__file__).resolve().parents[1] / "data" / "processed" / "orders_model.csv"
 )
 
 y = data["refund_requested_1"].astype(int)
@@ -56,14 +59,21 @@ def make_preprocessor():
         ("categorical", OneHotEncoder(handle_unknown="ignore"), categorical_cols),
     ])
 
+def make_logistic(penalty):
+    model = LogisticRegression(solver="saga", max_iter=10000, random_state=42)
+    params = model.get_params()
+    if "alpha" in params:
+        return model.set_params(alpha=1.0, l1_ratio=float(penalty == "l1"))
+    return model.set_params(C=1.0, penalty=penalty)
+
 models = {
     "Logistic Regression": make_pipeline(
         make_preprocessor(),
-        LogisticRegression(max_iter=1000, random_state=42),
+        make_logistic("l2"),
     ),
     "Random Forest": make_pipeline(
         make_preprocessor(),
-        RandomForestClassifier(n_estimators=100, random_state=42, n_jobs=-1),
+        RandomForestClassifier(n_estimators=100, oob_score=True, random_state=42, n_jobs=-1),
     ),
     "XGBoost": make_pipeline(
         make_preprocessor(),
@@ -113,6 +123,39 @@ for name, pipeline in models.items():
 
 results = pd.DataFrame(rows).round(3)
 print(results.to_markdown(index=False))
+
+l2_pipeline = models["Logistic Regression"]
+logistic_preprocessor = l2_pipeline.named_steps["columntransformer"]
+l2 = l2_pipeline.named_steps["logisticregression"]
+l1 = make_logistic("l1")
+l1.fit(logistic_preprocessor.transform(X_train), y_train)
+logistic_features = logistic_preprocessor.get_feature_names_out()
+print(f"\nLogistic regression sparsity (solver={l2.solver}, C equivalent=1.0)")
+for penalty, model in (("L2", l2), ("L1", l1)):
+    zero_mask = model.coef_[0] == 0
+    print(f"{penalty} exactly zero coefficients: {zero_mask.sum()}/{zero_mask.size}")
+print("L1 zero-weight features:", ", ".join(logistic_features[l1.coef_[0] == 0]))
+
+forest_pipeline = models["Random Forest"]
+forest_preprocessor = forest_pipeline.named_steps["columntransformer"]
+forest = forest_pipeline.named_steps["randomforestclassifier"]
+forest_features = forest_preprocessor.get_feature_names_out()
+test_features = forest_preprocessor.transform(X_test)
+if forest_preprocessor.sparse_output_:
+    test_features = test_features.toarray()
+
+permutation = permutation_importance(
+    forest, test_features, y_test, scoring="roc_auc", n_repeats=30, random_state=42,
+)
+top_indices = forest.feature_importances_.argsort()[::-1][:10]
+importance_table = pd.DataFrame({
+    "Feature": forest_features[top_indices],
+    "Impurity importance": forest.feature_importances_[top_indices],
+    "Test ROC AUC decrease (mean)": permutation.importances_mean[top_indices],
+    "Test ROC AUC decrease (SD)": permutation.importances_std[top_indices],
+})
+print(f"\nRandom forest out-of-bag accuracy: {forest.oob_score_:.6f}")
+print(importance_table.to_markdown(index=False, floatfmt=".6f"))
 
 rf_param_grid = {
     "randomforestclassifier__n_estimators": [ 100, 150],
