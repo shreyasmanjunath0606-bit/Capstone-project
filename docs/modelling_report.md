@@ -51,3 +51,33 @@ The baseline 100-tree random forest had an **out-of-bag accuracy of 0.903750 (90
 The strong rankings for delay and actual delivery time make business sense because late deliveries can prompt refund requests. Restaurant rating is also plausible because it can reflect consistent food or service quality, and the synthetic data generator explicitly uses both rating and lateness when assigning refund probabilities.
 
 Six features show no positive standalone signal for this fitted forest on the held-out split. Shuffling `value_per_item`, `delivery_distance_km`, `avg_order_value_inr`, `order_value_inr`, `promised_eta_min`, or `customer_tenure_days` improved ROC AUC on average. Correlated features can share signal, and the generator uses promised ETA to compute lateness and includes a small tenure effect, so these results describe each feature’s contribution when shuffled on its own.
+
+## Refund risk fairness by `city_tier`
+
+The XGBoost champion selected by five-fold cross-validation average precision flagged orders with a predicted refund probability at or above `RISK_THRESHOLD = 0.20`. The stratified 20% test split (seed 42) contained 800 orders.
+
+| City tier | Test orders | Actual refund requests | Flagged risky | True positives |
+|---|---:|---:|---:|---:|
+| Metro | 634 | 67 | 70 | 28 |
+| Tier-2 | 166 | 18 | 28 | 10 |
+
+Treat all gaps as indicative only: 
+With just 18 Tier-2 positives, detecting one more refund request changes Tier-2 recall by 5.56 percentage points (pp). For this exploratory review, I consider absolute gaps of at most 5 pp provisionally acceptable. This is a judgment call, not a project requirement. Gaps use unrounded rates.
+
+| Metric | Metro | Tier-2 | Absolute gap | Acceptable? |
+|---|---:|---:|---:|:---:|
+| Share flagged risky (demographic parity) | 11.04% | 16.87% | 5.83 pp | No |
+| Recall (true-positive rate) | 41.79% | 55.56% | 13.76 pp | No |
+| Precision (predictive parity) | 40.00% | 35.71% | 4.29 pp | Yes |
+| False-positive rate | 7.41% | 12.16% | 4.75 pp | Yes |
+
+Equalized odds compares recall and false-positive rates across groups. Recall showed the largest gap. The model detected 28 of 67 Metro refund requests and 10 of 18 Tier-2 requests. Tier-2 also had a higher share of orders flagged risky.
+
+### Mitigations to test on validation data
+
+- Share flagged risky: Test whether calibrating probabilities separately by tier before applying the common cutoff reduces the flagging gap.
+- Recall: Try lowering the Metro threshold to detect more refunds and measure the added false positives.
+- Precision: If the gap exceeds 5 pp, try raising the threshold for the lower-precision group until both groups meet a common precision target.
+- False-positive rate: If the gap exceeds 5 pp, test thresholds that keep the two false-positive rates within 5 pp.
+
+Collect more Tier-2 positives before changing production thresholds. Evaluate each trial against all four metrics and the business cost of INR 15 per false positive and INR 120 per missed refund.

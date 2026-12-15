@@ -14,6 +14,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from xgboost import XGBClassifier
+from predict import RISK_THRESHOLD
+
 
 data = pd.read_csv(
     Path(__file__).resolve().parents[1] / "data" / "processed" / "orders_model.csv"
@@ -228,3 +230,23 @@ for threshold in (0.2, 0.3, 0.4, 0.5):
 print(pd.DataFrame(threshold_rows).round(4).to_markdown(index=False))
 cheapest = min(threshold_rows, key=lambda row: row["Cost (INR)"])
 print(f"Lowest-cost threshold: {cheapest['Threshold']}")
+
+
+
+flagged = champion_probs >= RISK_THRESHOLD
+
+for group in ["Metro", "Tier-2"]:
+    mask = X_test[f"city_tier_{group}"] == 1
+
+    y_group = y_test[mask]
+    pred_group = flagged[mask]
+
+    tn, fp, fn, tp = confusion_matrix(
+        y_group, pred_group, labels=[0, 1]
+    ).ravel()
+
+    print(f"\nGroup: {group}")
+    print("Test orders:", len(y_group))
+    print("Actual positives:", y_group.sum())
+    print("Predicted risky:", pred_group.sum())
+    print("True positives:", tp)
