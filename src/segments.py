@@ -74,7 +74,7 @@ def build_profile_table(customer_df: pd.DataFrame, orders_model_df: pd.DataFrame
 
 def write_report(metrics_df: pd.DataFrame, chosen_k: int, profile_df: pd.DataFrame) -> None:
     """Save K-Means evaluation, justification, and segment profiles to docs/modelling_report.md."""
-    report = f"""# Customer Segmentation Modelling Report
+    report = f"""# Customer segmentation and refund risk modelling
 
 ## K-Means Evaluation (K = 2 to 6)
 
@@ -82,7 +82,7 @@ def write_report(metrics_df: pd.DataFrame, chosen_k: int, profile_df: pd.DataFra
 
 ## Choice of K = {chosen_k}
 
-K = {chosen_k} was selected because it has the highest silhouette score among the tested values, indicating the strongest separation and cohesion. Inertia was also compared to assess how compact the clusters are as K increases; because inertia always decreases with more clusters, it was considered alongside silhouette rather than used alone.
+K = {chosen_k} had the highest silhouette score. Inertia measures cluster compactness and tends to decrease as K increases.
 
 ## Segment Profile Table
 
@@ -90,6 +90,10 @@ K = {chosen_k} was selected because it has the highest silhouette score among th
 """
     report_path = PROJECT_ROOT / "docs" / "modelling_report.md"
     report_path.parent.mkdir(parents=True, exist_ok=True)
+    print(report)
+    if report_path.exists():
+        _, marker, prediction = report_path.read_text(encoding="utf-8").partition("\n## Refund ")
+        report += marker + prediction
     report_path.write_text(report, encoding="utf-8")
 
 
@@ -137,7 +141,9 @@ def main() -> None:
     # 8. Save required outputs
     processed_dir = PROJECT_ROOT / "data" / "processed"
     processed_dir.mkdir(parents=True, exist_ok=True)
-    orders_model_df.to_csv(processed_dir / "orders_model.csv", index=False)
+    pd.get_dummies(orders_model_df, columns=[REFUND_COL]).to_csv(
+        processed_dir / "orders_model.csv", index=False
+    )
     customer_segments.to_csv(processed_dir / "customer_segments.csv", index=False)
     joblib.dump(
         {
