@@ -1,6 +1,10 @@
+from pathlib import Path
+
 import pandas as pd
 import numpy as np
-from sklearn.preprocessing import OrdinalEncoder, OneHotEncoder
+from sklearn.preprocessing import OrdinalEncoder
+
+DUMMY_COLUMNS = ["city_tier", "cuisine_category", "payment_mode", "weather"]
 
 def build_features(df):
     df = df.copy()
@@ -16,14 +20,11 @@ def build_features(df):
     oe = OrdinalEncoder(categories=[["Basic", "Silver", "Gold"]])
     df["membership_level_code"] = oe.fit_transform(df[["membership_level"]])
     
-    df = pd.get_dummies(
-    df,
-    columns=["city_tier", "cuisine_category", "payment_mode", "weather"],
-    dtype=int,)
-    print(df.head(10))
+    return pd.get_dummies(df, columns=DUMMY_COLUMNS, dtype=int)
 
-    df.to_csv("D:\\AI_Projects\\capstone\\data\\processed\\orders_features.csv", index=False)
 
-data = pd.read_csv("D:\\AI_Projects\\capstone\\data\\processed\\orders_clean.csv")
-build_features(data)
+if __name__ == "__main__":
+    processed = Path(__file__).resolve().parents[1] / "data" / "processed"
+    features = build_features(pd.read_csv(processed / "orders_clean.csv"))
+    features.to_csv(processed / "orders_features.csv", index=False)
 

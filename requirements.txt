@@ -1,6 +1,9 @@
 numpy
 pandas
 scikit-learn
+joblib
+xgboost
+tabulate
 matplotlib
 seaborn
 ipykernel

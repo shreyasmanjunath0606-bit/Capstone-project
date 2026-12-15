@@ -1,5 +1,7 @@
 from pathlib import Path
+from datetime import date
 
+import joblib
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
@@ -14,7 +16,10 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from xgboost import XGBClassifier
-from predict import RISK_THRESHOLD
+if __package__:
+    from .predict import RISK_THRESHOLD
+else:
+    from predict import RISK_THRESHOLD
 
 
 data = pd.read_csv(
@@ -90,6 +95,7 @@ models = {
 
 cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
 rows = []
+baseline_scores = {}
 
 for name, pipeline in models.items():
     cv_scores = cross_val_score(
@@ -99,6 +105,7 @@ for name, pipeline in models.items():
         n_jobs=1,
     )
 
+    baseline_scores[name] = cv_scores.mean()
     pipeline.fit(X_train, y_train)
 
     train_auc = roc_auc_score(
@@ -214,6 +221,40 @@ print(
 )
 
 champion_probs = champion_search.best_estimator_.predict_proba(X_test)[:, 1]
+
+model_dir = Path(__file__).resolve().parents[1] / "models"
+model_dir.mkdir(exist_ok=True)
+baseline_name = max(baseline_scores, key=baseline_scores.get)
+registry = [
+    "# Refund risk model registry",
+    "",
+    "v1 maximizes mean five-fold ROC AUC among untuned models. "
+    "v2 maximizes five-fold average precision among tuned models.",
+    "Both pipelines use the stratified 80/20 split (seed 42). "
+    "Test F1 uses the classifier's default decision rule, as in the training metrics.",
+    "",
+    "| Version | File | Training data | Model | Key hyperparameters | Test ROC AUC | Test F1 | Date |",
+    "|---|---|---|---|---|---:|---:|---|",
+]
+for version, pipeline in [
+    ("v1", models[baseline_name]),
+    ("v2", champion_search.best_estimator_),
+]:
+    filename = f"model_{version}.pkl"
+    estimator = pipeline[-1]
+    params = estimator.get_params()
+    regularization = ("alpha", "l1_ratio") if "alpha" in params else ("C", "penalty")
+    keys = ("solver", *regularization, "max_iter", "n_estimators", "max_depth", "learning_rate", "random_state")
+    settings = ", ".join(f"{key}={params[key]}" for key in keys if key in params)
+    auc = roc_auc_score(y_test, pipeline.predict_proba(X_test)[:, 1])
+    f1 = f1_score(y_test, pipeline.predict(X_test), zero_division=0)
+    joblib.dump(pipeline, model_dir / filename)
+    registry.append(
+        f"| {version} | {filename} | data/processed/orders_model.csv | "
+        f"{type(estimator).__name__} | {settings} | {auc:.4f} | {f1:.4f} | {date.today()} |"
+    )
+(model_dir / "model_registry.md").write_text("\n".join(registry) + "\n", encoding="utf-8")
+
 threshold_rows = []
 for threshold in (0.2, 0.3, 0.4, 0.5):
     flagged = champion_probs >= threshold
