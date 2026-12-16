@@ -1,6 +1,22 @@
 # Ticket text preprocessing
 
-These five tickets come from `data/raw/tickets.csv`, one from each routing category. The cleaned column shows the tokens returned by `preprocess()` in `src/text.py`, joined with spaces for readability. The pipeline lowercases and tokenizes the text, removes URLs, mentions, hashtags, matching order references, punctuation, and digits, then filters scikit-learn's English stop words and applies NLTK's Porter stemmer.
+## Ticket counts by category
+
+Counts are based on the `category` column in `data/raw/tickets.csv`.
+
+| Category | Tickets |
+| --- | ---: |
+| `app_or_account` | 150 |
+| `food_quality` | 150 |
+| `late_delivery` | 150 |
+| `payment_failure` | 150 |
+| `refund_status` | 150 |
+| `wrong_or_missing_item` | 150 |
+| **Total** | **900** |
+
+## Cleaning examples
+
+These five tickets come from `data/raw/tickets.csv` and represent five different routing categories. The cleaned column shows the tokens returned by `preprocess()` in `src/text.py`, joined with spaces for readability. The pipeline lowercases and tokenizes the text, removes URLs, mentions, hashtags, matching order references, punctuation, and digits, then filters scikit-learn's English stop words and applies NLTK's Porter stemmer.
 
 | Ticket | Routing category | Original ticket | Cleaned ticket |
 | --- | --- | --- | --- |
