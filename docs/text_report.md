@@ -49,3 +49,36 @@ Ticket T0545 is the first ticket in the dataset (`texts[0]`). Its five cleaned t
 | 5 | `refund` | 129 | 0.2000 | 1.9426 | 0.3885 |
 
 `come` ranks first because it occurs in fewer tickets than any other token in T0545. `refund` directly signals the ticket's topic, but its higher document frequency gives it a lower TF-IDF score.
+
+## Ticket classification results
+
+The TF-IDF and logistic regression pipeline in `src/text.py` trained on 720 tickets and predicted categories for 180 held-out tickets using an 80/20 split with `random_state=42`. The vectorizer learned its vocabulary and IDF weights from the training text. Each category contributes equally to the macro averages.
+
+| Metric | Score |
+| --- | ---: |
+| Macro precision | 0.9074 |
+| Macro recall | 0.9115 |
+| Macro F1 | 0.9058 |
+
+### Confusion matrix
+
+Rows are actual categories and columns are predicted categories.
+
+| Actual category | App or account | Food quality | Late delivery | Payment failure | Refund status | Wrong or missing item |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| App or account | 26 | 0 | 0 | 1 | 0 | 0 |
+| Food quality | 0 | 24 | 1 | 0 | 0 | 2 |
+| Late delivery | 1 | 0 | 26 | 1 | 0 | 1 |
+| Payment failure | 2 | 0 | 0 | 25 | 0 | 0 |
+| Refund status | 2 | 2 | 1 | 1 | 31 | 2 |
+| Wrong or missing item | 0 | 0 | 0 | 0 | 0 | 31 |
+
+The model correctly classified 163 of 180 tickets. Refund status accounted for 8 of the 17 errors.
+
+## Code review findings
+
+- The original classification block refit the vectorizer on the test text and vectorized the category labels. The pipeline now reuses the training vocabulary and IDF weights and passes the original labels to logistic regression.
+- The metric calls in `src/text.py` pass predicted labels first. The results above were recalculated with the actual labels first, which corrects the precision and recall labels and the confusion matrix orientation.
+- Hashtag removal runs before order-reference removal. For a reference such as `order #ab123`, the hashtag rule removes `#ab123` and leaves `order`. Applying the order-reference rule first removes the full reference.
+- Manual TF-IDF uses the global `texts` length to compute IDF. Using `len(corpus)` makes the calculation work for the supplied corpus. Empty documents and terms absent from the corpus also need handling to avoid division by zero.
+- The manual TF-IDF scores use document-length-normalized term frequency and unsmoothed IDF. The classifier's vectorizer uses raw term counts, smoothed IDF, and L2 normalization, so the scores differ.

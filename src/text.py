@@ -4,6 +4,12 @@ from nltk.stem import PorterStemmer
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 import pandas as pd
 import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LogisticRegression
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import precision_score,recall_score,f1_score,confusion_matrix
+
 
 def clean_text(s: str) -> list[str]:
     text = s.lower()
@@ -56,3 +62,21 @@ ranked = sorted(
 
 for rank, (term, score) in enumerate(ranked[:5], start=1):
     print(f"{rank}. {term}: {score:.4f}")
+
+x_train,x_test,y_train,y_test = train_test_split(text_data["ticket_text"],text_data["category"],test_size=0.2,random_state=42)
+
+model = Pipeline([
+    ("tfidf", TfidfVectorizer(
+        tokenizer=preprocess,
+        token_pattern=None,
+        lowercase=False,
+    )),
+    ("classifier", LogisticRegression()),
+])
+model.fit(x_train, y_train)
+y_pred = model.predict(x_test)
+precision = precision_score(y_pred,y_test,average="macro",zero_division=0)
+recall = recall_score(y_pred,y_test,average="macro",zero_division=0)
+f1 = f1_score(y_pred,y_test,average="macro",zero_division=0)
+confusion_ma = confusion_matrix(y_pred,y_test,labels=model.classes_)
+print(f"Precision Score: {precision}\nRecall Score: {recall}\nF1 Score: {f1}\nConfusion Matrix:\n{confusion_ma}")
