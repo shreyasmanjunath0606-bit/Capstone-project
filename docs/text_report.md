@@ -19,3 +19,17 @@ These five tickets come from `data/raw/tickets.csv`, one from each routing categ
 | `arrives` | T0773 | `arrive` | `arriv` |
 
 I chose **Porter stemming** because it groups related word forms into a shared feature for care routing. For example, both `charged` and `charging` become `charg`, so a routing model can learn from both forms when they appear alongside cues such as `card` and `payment`. The stop-word filtering step drops negation such as `cannot` and `never`, as T0773 shows. That can make it harder to distinguish a failed action from a successful one.
+
+## Manual TF-IDF for ticket T0545
+
+Ticket T0545 is the first ticket in the dataset (`texts[0]`). Its five cleaned tokens each appear once, so their term frequency (TF) is `1 / 5 = 0.2000`. Inverse document frequency (IDF) is `ln(900 / document frequency)`, where document frequency counts the tickets containing the term. TF-IDF is the product of TF and IDF.
+
+| Rank | Stem | Tickets containing the stem | TF | IDF | TF-IDF |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | `come` | 25 | 0.2000 | 3.5835 | 0.7167 |
+| 2 | `promis` | 54 | 0.2000 | 2.8134 | 0.5627 |
+| 3 | `account` | 66 | 0.2000 | 2.6127 | 0.5225 |
+| 4 | `disappoint` | 71 | 0.2000 | 2.5397 | 0.5079 |
+| 5 | `refund` | 129 | 0.2000 | 1.9426 | 0.3885 |
+
+`come` ranks first because it occurs in fewer tickets than any other token in T0545. `refund` directly signals the ticket's topic, but its higher document frequency gives it a lower TF-IDF score.
