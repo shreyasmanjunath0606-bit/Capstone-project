@@ -7,3 +7,6 @@ tabulate
 matplotlib
 seaborn
 ipykernel
+nltk
+torch
+sentence-transformers
