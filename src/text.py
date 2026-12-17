@@ -9,6 +9,14 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.pipeline import Pipeline
 from sklearn.metrics import precision_score,recall_score,f1_score,confusion_matrix
+from sklearn.metrics import classification_report
+from sentence_transformers import SentenceTransformer
+import torch
+from torch import nn
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.preprocessing import LabelEncoder
+import joblib
+from pathlib import Path
 
 
 def clean_text(s: str) -> list[str]:
@@ -80,3 +88,66 @@ recall = recall_score(y_pred,y_test,average="macro",zero_division=0)
 f1 = f1_score(y_pred,y_test,average="macro",zero_division=0)
 confusion_ma = confusion_matrix(y_pred,y_test,labels=model.classes_)
 print(f"Precision Score: {precision}\nRecall Score: {recall}\nF1 Score: {f1}\nConfusion Matrix:\n{confusion_ma}")
+
+st = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
+encoded_sentences = st.encode(text_data["ticket_text"].tolist())
+print(encoded_sentences.shape)
+
+
+
+class TicketClassifier(nn.Module):
+    def __init__(self, input_dim=900):
+        super().__init__()
+        self.layer1 = nn.Linear(input_dim, 256)
+        self.relu1 = nn.ReLU()
+        self.layer2 = nn.Linear(256, 64)
+        self.relu2 = nn.ReLU()
+        self.layer3 = nn.Linear(64, 6)
+
+    def forward(self, x):
+        x = self.relu1(self.layer1(x))
+        x = self.relu2(self.layer2(x))
+        return self.layer3(x)
+
+
+
+
+X_train = st.encode(x_train.tolist(), convert_to_tensor=True).clone()
+X_test = st.encode(x_test.tolist(), convert_to_tensor=True)
+
+label_encoder = LabelEncoder()
+targets = torch.tensor(label_encoder.fit_transform(y_train), dtype=torch.long)
+
+torch.manual_seed(42)
+model = TicketClassifier(input_dim=X_train.shape[1])
+criterion = nn.CrossEntropyLoss()
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)
+
+model.train()
+for epoch in range(1, 101):
+    optimizer.zero_grad()
+    train_logits = model(X_train)
+    loss = criterion(train_logits, targets)
+    loss.backward()
+    optimizer.step()
+    if epoch % 10 == 0:
+        print(f"Epoch {epoch:3d} | Training loss {loss.item():.6f}")
+
+
+
+model.eval()
+with torch.no_grad():
+    test_logits = model(X_test)
+    probabilities = test_logits.softmax(dim=1)
+    predicted_ids = test_logits.argmax(dim=1).numpy()
+
+predicted_categories = label_encoder.inverse_transform(predicted_ids)
+classes = label_encoder.classes_
+print(classification_report(y_test, predicted_categories, labels=classes, digits=6, zero_division=0))
+print("MLP confusion matrix (rows actual, columns predicted):")
+print(confusion_matrix(y_test, predicted_categories, labels=classes))
+
+weights_path = Path(__file__).resolve().parents[1] / "models" / "ticket_mlp_v1.pt"
+weights_path.parent.mkdir(parents=True, exist_ok=True)
+torch.save(model.state_dict(), weights_path)
+print(f"Saved MLP weights to {weights_path}")

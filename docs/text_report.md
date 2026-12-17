@@ -16,7 +16,7 @@ Counts are based on the `category` column in `data/raw/tickets.csv`.
 
 ## Cleaning examples
 
-These five tickets come from `data/raw/tickets.csv` and represent five different routing categories. The cleaned column shows the tokens returned by `preprocess()` in `src/text.py`, joined with spaces for readability. The pipeline lowercases and tokenizes the text, removes URLs, mentions, hashtags, matching order references, punctuation, and digits, then filters scikit-learn's English stop words and applies NLTK's Porter stemmer.
+These five tickets come from `data/raw/tickets.csv` and represent five different routing categories. The cleaned column shows the tokens returned by `preprocess()` in `src/text_preprocessing.py`, joined with spaces for readability. The pipeline lowercases and tokenizes the text, removes URLs, mentions, hashtags, matching order references, punctuation, and digits, then filters scikit-learn's English stop words and applies NLTK's Porter stemmer.
 
 | Ticket | Routing category | Original ticket | Cleaned ticket |
 | --- | --- | --- | --- |
@@ -54,13 +54,16 @@ Ticket T0545 is the first ticket in the dataset (`texts[0]`). Its five cleaned t
 
 The TF-IDF and logistic regression pipeline in `src/text.py` trained on 720 tickets and predicted categories for 180 held-out tickets using an 80/20 split with `random_state=42`. The vectorizer learned its vocabulary and IDF weights from the training text. Each category contributes equally to the macro averages.
 
-| Metric | Score |
-| --- | ---: |
-| Macro precision | 0.9074 |
-| Macro recall | 0.9115 |
-| Macro F1 | 0.9058 |
+The second model used frozen `all-MiniLM-L6-v2` embeddings with 384 features per ticket and a PyTorch classifier with hidden layers of 256 and 64 units. It used the same split, 100 full-batch epochs of cross-entropy training, and AdamW with a learning rate of 0.001. AdamW applied weight decay of 0.01 to discourage large weights and reduce overfitting. Training ran on CPU with PyTorch seed 42. Each epoch cleared gradients, computed logits, computed loss, backpropagated, and updated the parameters, in that order. Test predictions ran with `model.eval()` and `torch.no_grad()`. The network state dictionary was saved to `models/ticket_mlp_v1.pt`.
 
-### Confusion matrix
+| Metric | TF-IDF + logistic regression | MiniLM + neural classifier |
+| --- | ---: | ---: |
+| Accuracy | 0.9056 | 0.9611 |
+| Macro precision | 0.9074 | 0.9619 |
+| Macro recall | 0.9115 | 0.9625 |
+| Macro F1 | 0.9058 | 0.9614 |
+
+### TF-IDF and logistic regression confusion matrix
 
 Rows are actual categories and columns are predicted categories.
 
@@ -73,7 +76,50 @@ Rows are actual categories and columns are predicted categories.
 | Refund status | 2 | 2 | 1 | 1 | 31 | 2 |
 | Wrong or missing item | 0 | 0 | 0 | 0 | 0 | 31 |
 
-The model correctly classified 163 of 180 tickets. Refund status accounted for 8 of the 17 errors.
+The model correctly classified 163 of 180 tickets. Refund status accounted for 8 of the 17 errors. The training script exports the fitted TF-IDF and logistic regression pipeline to `models/ticket_tfidf_v1.pkl` using joblib.
+
+### MiniLM and neural classifier training loss
+
+| Epoch | Training loss |
+| ---: | ---: |
+| 10 | 1.721211 |
+| 20 | 1.526409 |
+| 30 | 1.153129 |
+| 40 | 0.705428 |
+| 50 | 0.365126 |
+| 60 | 0.187705 |
+| 70 | 0.110489 |
+| 80 | 0.074347 |
+| 90 | 0.053807 |
+| 100 | 0.040722 |
+
+### MiniLM and neural classifier per-class test metrics
+
+| Category | Precision | Recall | F1 | Support |
+| --- | ---: | ---: | ---: | ---: |
+| App or account | 0.9310 | 1.0000 | 0.9643 | 27 |
+| Food quality | 0.9615 | 0.9259 | 0.9434 | 27 |
+| Late delivery | 0.9667 | 1.0000 | 0.9831 | 29 |
+| Payment failure | 1.0000 | 0.9259 | 0.9615 | 27 |
+| Refund status | 0.9730 | 0.9231 | 0.9474 | 39 |
+| Wrong or missing item | 0.9394 | 1.0000 | 0.9688 | 31 |
+
+### MiniLM and neural classifier confusion matrix
+
+Rows are actual categories and columns are predicted categories.
+
+| Actual category | App or account | Food quality | Late delivery | Payment failure | Refund status | Wrong or missing item |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| App or account | 27 | 0 | 0 | 0 | 0 | 0 |
+| Food quality | 0 | 25 | 0 | 0 | 1 | 1 |
+| Late delivery | 0 | 0 | 29 | 0 | 0 | 0 |
+| Payment failure | 1 | 0 | 1 | 25 | 0 | 0 |
+| Refund status | 1 | 1 | 0 | 0 | 36 | 1 |
+| Wrong or missing item | 0 | 0 | 0 | 0 | 0 | 31 |
+
+The neural classifier correctly classified 173 of 180 tickets. It correctly identified 36 of 39 refund-status tickets, compared with 31 for logistic regression.
+
+The initial embedding call converts the ticket column to a list of strings before passing it to Sentence Transformers.
 
 ## Code review findings
 
