@@ -10,14 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SECTION_STORE = ROOT / "data" / "processed" / "policy_sections.json"
 
 
-def chunk_by_policy_section(handbook_text: str) -> list[dict]:
-    # Matches policy IDs P01 through P12 at the start of a line (optional markdown heading or punctuation)
-    pattern = re.compile(
-        r"(?m)^(?:#{1,6}\s*)?(P(?:0[1-9]|1[0-2]))\b[^\n]*\n([\s\S]*?)(?=^(?:#{1,6}\s*)?P(?:0[1-9]|1[0-2])\b|\Z)"
-    )
+SECTION_PATTERN = re.compile(
+    r"(?m)^(?:#{1,6}\s*)?(P(?:0[1-9]|1[0-2]))\b[^\n]*\n([\s\S]*?)(?=^(?:#{1,6}\s*)?P(?:0[1-9]|1[0-2])\b|\Z)"
+)
 
+
+def chunk_by_policy_section(handbook_text: str) -> list[dict]:
     chunks = []
-    for match in pattern.finditer(handbook_text):
+    for match in SECTION_PATTERN.finditer(handbook_text):
         policy_id = match.group(1)
         # Reconstruct full line header + body so the policy ID stays with the chunk
         full_header = match.group(0).splitlines()[0].strip()
@@ -78,6 +78,66 @@ def retrieve(query: str, k: int = 3, store: str | Path = SECTION_STORE) -> list[
     return sorted(results, key=lambda result: result["score"], reverse=True)[:k]
 
 
+QUESTIONS = ["My food reached after an hour, do I get anything for the wait?",
+                 "How long until the money is back in my bank account after cancelling?",
+                 "They forgot to include my raita",
+                 "The biryani was stone cold and soggy when it arrived",
+                 "Amount debited from my UPI but the order did not go through",
+                 "Can I pay by cash for a 3000 rupee order?",
+                 "I changed my mind right after placing the order, any charge?",
+                 "Can I use two coupons together?",
+                 "I got a new SIM and need to update my registered number",
+                 "The app freezes whenever I open the cart",
+                 "Do Gold members pay delivery fee on small orders?",
+                 "Nobody solved my issue for three days, who do I talk to?"]
+
+
+def keyword_score(query: str, chunk: str) -> int:
+    """Count distinct non-stop query words present as whole words in the chunk."""
+    from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+
+    query_words = set(re.findall(r"\b\w+\b", query.lower())) - ENGLISH_STOP_WORDS
+    chunk_words = set(re.findall(r"\b\w+\b", chunk.lower()))
+    return len(query_words & chunk_words)
+
+
+def print_evaluation(policies, section_chunks, section_embeddings, fixed_chunks, fixed_embeddings):
+    section_ids = [chunk["policy_id"] for chunk in section_chunks]
+    spans = [(m.group(1), m.start(), m.end()) for m in SECTION_PATTERN.finditer(policies)]
+    # Fixed chunks are the original contiguous slices, so their offsets are cumulative.
+    overlaps = []
+    offset = 0
+    for chunk in fixed_chunks:
+        end = offset + len(chunk)
+        overlaps.append({pid for pid, start, stop in spans if offset < stop and start < end})
+        offset = end
+
+    hits = {name: [0, 0] for name in ("Semantic sections", "Semantic fixed-size", "Keyword sections")}
+    print("| # | Question | Correct | Semantic sections | Semantic fixed-size | Keyword sections |")
+    print("| ---: | --- | --- | --- | --- | --- |")
+    query_vectors = _encoder().encode(QUESTIONS)
+    for number, (question, vector) in enumerate(zip(QUESTIONS, query_vectors, strict=True), 1):
+        correct = f"P{number:02d}"
+        rankings = (
+            sorted(range(len(section_chunks)), key=lambda i: cosine_sim(vector, section_embeddings[i]), reverse=True),
+            sorted(range(len(fixed_chunks)), key=lambda i: cosine_sim(vector, fixed_embeddings[i]), reverse=True),
+            sorted(range(len(section_chunks)), key=lambda i: keyword_score(question, section_chunks[i]["text"]), reverse=True),
+        )
+        section_labels = [{pid} for pid in section_ids]
+        for counts, ranking, labels in zip(hits.values(), rankings, (section_labels, overlaps, section_labels), strict=True):
+            for j, k in enumerate((1, 3)):
+                counts[j] += any(correct in labels[i] for i in ranking[:k])
+        section_top, fixed_top, keyword_top = (ranking[0] for ranking in rankings)
+        shared = ", ".join(sorted(overlaps[fixed_top]))
+        print(f"| {number} | {question} | {correct} | {section_ids[section_top]} | F{fixed_top + 1:02d} ({shared}) | {section_ids[keyword_top]} |")
+
+    print("\n| Method | hit@1 | hit@3 |")
+    print("| --- | ---: | ---: |")
+    for name, counts in hits.items():
+        scores = [f"{n}/{len(QUESTIONS)} ({n / len(QUESTIONS):.1%})" for n in counts]
+        print(f"| {name} | {scores[0]} | {scores[1]} |")
+
+
 def main():
     from sklearn.metrics.pairwise import cosine_similarity
 
@@ -109,6 +169,8 @@ def main():
     SECTION_STORE.parent.mkdir(parents=True, exist_ok=True)
     SECTION_STORE.write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Saved {len(entries)} policy sections to {SECTION_STORE}")
+
+    print_evaluation(policies, section_chunks, section_embeddings, fixed_chunks, fixed_embeddings)
 
 
 if __name__ == "__main__":

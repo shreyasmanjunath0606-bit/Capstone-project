@@ -1,9 +1,11 @@
 import re
 
-from nltk.stem import PorterStemmer
+from nltk import pos_tag
+from nltk.stem import WordNetLemmatizer
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
-stemmer = PorterStemmer()
+lemmatizer = WordNetLemmatizer()
+WORDNET_POS = {"J": "a", "N": "n", "R": "r", "V": "v"}
 
 
 def clean_text(s: str) -> list[str]:
@@ -18,5 +20,8 @@ def clean_text(s: str) -> list[str]:
 
 def preprocess(s: str) -> list[str]:
     tokens = clean_text(s)
-    filtered_tokens = [tok for tok in tokens if tok not in ENGLISH_STOP_WORDS]
-    return [stemmer.stem(tok) for tok in filtered_tokens]
+    return [
+        lemmatizer.lemmatize(token, WORDNET_POS.get(tag[0], "n"))
+        for token, tag in pos_tag(tokens)
+        if token not in ENGLISH_STOP_WORDS
+    ]
