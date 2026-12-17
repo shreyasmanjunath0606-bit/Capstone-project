@@ -1,8 +1,13 @@
+import json
 import re
+from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
 
 import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+SECTION_STORE = ROOT / "data" / "processed" / "policy_sections.json"
 
 
 def chunk_by_policy_section(handbook_text: str) -> list[dict]:
@@ -45,21 +50,41 @@ def cosine_sim(a, b) -> float:
     return float(np.dot(a, b) / magnitude_product)
 
 
-def main():
+@lru_cache(maxsize=1)
+def _encoder():
     from sentence_transformers import SentenceTransformer
+
+    return SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
+
+
+def retrieve(query: str, k: int = 3, store: str | Path = SECTION_STORE) -> list[dict]:
+    """Load a JSON section store and return the highest-scoring chunks."""
+    if k < 0:
+        raise ValueError("k must be nonnegative.")
+    if k == 0:
+        return []
+    chunks = json.loads(Path(store).read_text(encoding="utf-8"))
+    if not chunks:
+        return []
+    query_vector = _encoder().encode(query)
+    results = [
+        {
+            "chunk_id": chunk["chunk_id"],
+            "text": chunk["text"],
+            "score": cosine_sim(query_vector, chunk["vector"]),
+        }
+        for chunk in chunks
+    ]
+    return sorted(results, key=lambda result: result["score"], reverse=True)[:k]
+
+
+def main():
     from sklearn.metrics.pairwise import cosine_similarity
 
-    with open("D:\\AI_Projects\\capstone\\data\\raw\\policies.md","r") as f:
-        policies = f.read()
-
-    print(chunk_fixed_size(policies)[1:4])
-    with open("D:\\AI_Projects\\capstone\\docs\\rag_report.md","w") as f:
-        f.write(f"Chunks of section chunker: {len(chunk_by_policy_section(policies))}\nChunks of fixed-size chunker: {len(chunk_fixed_size(policies))}\n")
-        f.write(f"3 chunks from fixed size chunking :{chunk_fixed_size(policies)[1:4]}\nThese three chunks Begin or end with the middle of a word, breaking the word into two parts in two different chunks. This leads to a loss of the meaning of that word. ")
-
+    policies = (ROOT / "data" / "raw" / "policies.md").read_text(encoding="utf-8")
     section_chunks = chunk_by_policy_section(policies)
     fixed_chunks = chunk_fixed_size(policies)
-    st = SentenceTransformer("all-MiniLM-L6-v2")
+    st = _encoder()
     section_embeddings = st.encode([chunk["text"] for chunk in section_chunks])
     fixed_embeddings = st.encode(fixed_chunks)
     print(section_embeddings.shape)
@@ -76,6 +101,14 @@ def main():
     print(f"Checked {len(pairs)} pairs. Largest absolute difference: {max_difference:.9e}")
     if max_difference > 1e-6:
         raise AssertionError("Manual cosine similarity differs from scikit-learn by more than 1e-6.")
+
+    entries = [
+        {"chunk_id": chunk["policy_id"], "text": chunk["text"], "vector": vector.tolist()}
+        for chunk, vector in zip(section_chunks, section_embeddings, strict=True)
+    ]
+    SECTION_STORE.parent.mkdir(parents=True, exist_ok=True)
+    SECTION_STORE.write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"Saved {len(entries)} policy sections to {SECTION_STORE}")
 
 
 if __name__ == "__main__":
