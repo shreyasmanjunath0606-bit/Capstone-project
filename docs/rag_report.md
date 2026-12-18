@@ -53,3 +53,29 @@ Fixed-size chunks contain 200 characters each, except the final chunk. A fixed c
 - **Q12, section chunks.** “Nobody solved my issue” is a broad complaint that can resemble care resolving missing items. The wording omits “unresolved ticket” and “escalation,” and P12's full section also covers high-refund-risk orders. F15 ranks first for the fixed-size method.
 
 Run `python -m src.rag` to reproduce the evaluation and rebuild the section store.
+
+## Answer evaluation
+
+`answer()` returned the correct policy ID for **10 of 12 in-scope questions (83.3%)** and correctly refused **all 3 out-of-scope questions**. Each refusal returned exactly `No policy found for this question.`
+
+`MIN_SCORE` is **0.25**. The 12 handbook questions had top-1 cosine scores from **0.276282 to 0.662287**. Six unrelated calibration questions scored from **0.025842 to 0.212856**. The cutoff falls between the highest unrelated score and the lowest handbook score. The three out-of-scope questions in this evaluation all scored below the cutoff.
+
+| # | Question | Top-1 cosine score | Expected | `answer()` result |
+| ---: | --- | ---: | --- | --- |
+| 1 | My food reached after an hour, do I get anything for the wait? | 0.445999 | P01 | **P04** |
+| 2 | How long until the money is back in my bank account after cancelling? | 0.533959 | P02 | P02 |
+| 3 | They forgot to include my raita | 0.307988 | P03 | P03 |
+| 4 | The biryani was stone cold and soggy when it arrived | 0.276282 | P04 | P04 |
+| 5 | Amount debited from my UPI but the order did not go through | 0.519016 | P05 | P05 |
+| 6 | Can I pay by cash for a 3000 rupee order? | 0.550656 | P06 | P06 |
+| 7 | I changed my mind right after placing the order, any charge? | 0.408789 | P07 | P07 |
+| 8 | Can I use two coupons together? | 0.424650 | P08 | P08 |
+| 9 | I got a new SIM and need to update my registered number | 0.490538 | P09 | P09 |
+| 10 | The app freezes whenever I open the cart | 0.530621 | P10 | P10 |
+| 11 | Do Gold members pay delivery fee on small orders? | 0.662287 | P11 | P11 |
+| 12 | Nobody solved my issue for three days, who do I talk to? | 0.332236 | P12 | **P03** |
+| 13 | What is the capital of Australia? | 0.020693 | Refuse | Refused |
+| 14 | Recommend a good laptop under 60000 rupees | 0.138074 | Refuse | Refused |
+| 15 | How do I invest in mutual funds? | 0.046191 | Refuse | Refused |
+
+The late-delivery and escalation questions both cleared the cutoff. Their incorrect citations came from the top-ranked policy chunks described in the retrieval evaluation above.
