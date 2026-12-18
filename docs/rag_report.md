@@ -79,3 +79,14 @@ Run `python -m src.rag` to reproduce the evaluation and rebuild the section stor
 | 15 | How do I invest in mutual funds? | 0.046191 | Refuse | Refused |
 
 The late-delivery and escalation questions both cleared the cutoff. Their incorrect citations came from the top-ranked policy chunks described in the retrieval evaluation above.
+
+## Retrieval and trained models
+
+The care policy handbook is the source of truth, and its rules can change frequently.
+For example, P01 currently starts wallet credits at 30 and 60 minutes past the promised ETA.
+When those thresholds change, update P01 and rebuild the section index so the next query can retrieve the revised wording.
+This avoids retraining for each edit and lets care staff verify the answer against the cited policy ID.
+
+Part B's trained refund-risk classifier is better suited to estimating whether a new order will generate a refund request.
+It learns patterns across order features and labelled outcomes, then uses them to estimate risk for an unseen order.
+That order-specific probability can help care staff prioritize orders for review.
