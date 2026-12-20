@@ -17,7 +17,7 @@ else:
 ORDER_ID = re.compile(r"ORD[0-9]{6}")
 # Capture malformed candidates too, without treating the word "order" as an ID.
 CANDIDATE = re.compile(r"\bORD(?!er(?:s|ed|ing)?\b)[\w-]*\b", re.I)
-DELAY = re.compile(r"\b(late|lateness|later|delay\w*|compensat\w*|eta|overdue|wallet credit|how much do i get)\b", re.I)
+DELAY = re.compile(r"\b(late|lateness|later|long wait|delay\w*|compensat\w*|eta|overdue|wallet credit|how much do i get)\b", re.I)
 RECALL = re.compile(
     r"\b(remember|recall|remind|(?:previous|first|last) (?:message|question|turn)|"
     r"what (?:did|have) i|what(?: was| is|'s) my (?:name|order (?:id|number)|city|membership level)|"
@@ -79,7 +79,8 @@ def _recall(message, memory, matches):
     if re.search(r"\b(about|regarding|related to)\b", message, re.I) and matches and not re.search(
         r"\babout me\b", message, re.I
     ):
-        return matches[0]["text"]
+        match = matches[0]
+        return f"On turn {match['turn']} you wrote, \"{match['text']}\""
     if re.search(r"\b(say|said|ask|asked|message|question|turn|told|tell you)\b", message, re.I):
         turns = memory.buffer if re.search(r"\bfirst\b", message, re.I) else reversed(memory.buffer)
         for turn in turns:

@@ -1,3 +1,5 @@
+import re
+
 import pandas as pd
 
 if __package__:
@@ -9,13 +11,19 @@ else:
 
 data = pd.read_csv(ROOT / "data" / "processed" / "orders_clean.csv")
 
-def get_order_details(order_id):
-    order = data[data["order_id"] == order_id]
 
-    if order.empty:
+def _find_order(order_id):
+    if not isinstance(order_id, str) or not re.fullmatch(r"ORD[0-9]{6}", order_id.upper()):
+        return None
+    rows = data[data["order_id"] == order_id.upper()]
+    return None if rows.empty else rows.iloc[0].to_dict()
+
+
+def get_order_details(order_id=None):
+    """Return order details and nonnegative delay, or an error for an invalid or unknown ID."""
+    order = _find_order(order_id)
+    if order is None:
         return {"error": "Order not found"}
-
-    order = order.iloc[0]
 
     return {
         "order id": order["order_id"],
@@ -29,7 +37,7 @@ def get_order_details(order_id):
     }
 
 
-def check_delay_compensation(order_id):
+def check_delay_compensation(order_id=None):
     """Calculate late delivery compensation under policy P01."""
     order = get_order_details(order_id)
     if "error" in order:
@@ -50,13 +58,13 @@ def check_delay_compensation(order_id):
     }
 
 
-def predict_refund_risk(order_id):
+def predict_refund_risk(order_id=None):
     """Score a cleaned order with the Part A refund model."""
-    order = data[data["order_id"] == order_id]
-    if order.empty:
+    order = _find_order(order_id)
+    if order is None:
         return {"error": "Order not found"}
 
-    probability = predict_one(order.iloc[0].to_dict())
+    probability = predict_one(order)
     return {
         "risk_probability": probability,
         "predicted_risky": probability >= RISK_THRESHOLD,

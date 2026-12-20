@@ -59,6 +59,7 @@ class AgentTests(unittest.TestCase):
             result = agent.run_agent("What did I say about pizza?", memory)
         prompt = llm.call_args.args[0]
         self.assertIn("pizza was cold", result["answer"])
+        self.assertIn("turn 1", result["answer"])
         self.assertIn('[MEMORY] Key facts: {"name": "Meera", "city": "Pune"}', prompt)
         self.assertIn("[MEMORY] Recalled turn 1: My name is Meera", prompt)
         self.assertIn("[MEMORY] user: Check my payment", prompt)

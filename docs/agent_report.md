@@ -29,13 +29,14 @@ It handles one order per turn. After validation and any required order lookup,
 | --- | --- |
 | Blank message or malformed ID | Return a validation message and trace before calling support tools. IDs must match `ORD[0-9]{6}`. |
 | Explicit ID | Use it in preference to the remembered ID. |
-| No explicit ID and a delay, ETA, or compensation follow-up | Use the last successfully looked-up order ID if available. |
+| No explicit ID and a delay, long wait, ETA, or compensation follow-up | Use the last successfully looked-up order ID if available. |
 | Well-formed ID | Call `get_order_details` once. Stop immediately if the order is missing. |
 | Confirmed order, regardless of category | Call `check_delay_compensation` and `predict_refund_risk`. Reuse the lookup result in the prompt. |
 | Memory question | Put the requested fact, first or latest message, or closest topical match first in Context. |
 | Explicit policy, rule, eligibility, refund, or compensation request | Call `search_policy`, including when an order is present. |
 | Other questions, handbook keywords, or delay reports without an ID | Search the handbook unless the request is for memory. |
-| Complaint matching the predicted topic | Search the handbook. The category only affects this additional search route. |
+| Complaint matching the predicted topic | Search the handbook unless the request is for memory. The category only affects this additional search route. |
+| Greeting with no other answer context | Greet the customer using the remembered name if available. |
 
 The search rules combine into one call. Topic matches use the following cues.
 
@@ -224,11 +225,39 @@ The prompt window had dropped both introductory exchanges. The agent read `name`
 
 **User**  What did I ask earlier about changing my number?
 
-**Agent**  How do I change my registered mobile number? [MEMORY]
+**Agent**  On turn 6 you wrote, "How do I change my registered mobile number?" [MEMORY]
 
 - **Tools**  `recall`
-- **Buffer**  149 tokens in the prompt view, 133 after the reply, 398 in full storage after the reply.
+- **Buffer**  149 tokens in the prompt view, 138 after the reply, 403 in full storage after the reply.
 - **Older messages dropped from the prompt view**  Yes, 15.
 - **Vector recall**  Turn 6 (0.555209), Turn 11 (0.305899).
 
 **Source of the answer**  Vector search ranked turn 6 first with cosine similarity **0.555209**. The agent used its original text as the first memory chunk. Turn 6 was outside the prompt window.
+
+## Scenario evaluation
+
+**All eight scenarios matched expectations.** Each message ran through `run_agent` with a fresh `Memory()`. Tools are listed in trace order. For each of the first five orders, I checked the promised and actual times against the order record and verified the delay, amount and policy in both the tool result and the answer.
+
+| # | Message | Tools called | Observed result | Credit (INR) | Match |
+| --- | --- | --- | --- | ---: | --- |
+| 1 | ORD000266 was delivered so late, what do I get? | `get_order_details`, `check_delay_compensation`, `predict_refund_risk`, `search_policy` | 134 − 30 = 104 min, P01 | 100 | Yes |
+| 2 | Order ORD000047 arrived late | `get_order_details`, `check_delay_compensation`, `predict_refund_risk`, `search_policy` | 99 − 41 = 58 min, P01 | 50 | Yes |
+| 3 | ORD000009 reached after a long wait | `get_order_details`, `check_delay_compensation`, `predict_refund_risk`, `search_policy` | 67 − 37 = 30 min, P01 | 50 | Yes |
+| 4 | ORD000001 was a bit late | `get_order_details`, `check_delay_compensation`, `predict_refund_risk` | 60 − 31 = 29 min, P01 | 0 | Yes |
+| 5 | ORD000002 was fine, just checking the status | `get_order_details`, `check_delay_compensation`, `predict_refund_risk` | 37 − 29 = 8 min, P01 | 0 | Yes |
+| 6 | ORD999999 never reached me | `get_order_details` once | Returned `{"error": "Order not found"}`. The agent apologized and asked the customer to check the ID. | — | Yes |
+| 7 | Where is ORD00026? | None | Rejected the five-digit ID and requested six digits after ORD. | — | Yes |
+| 8 | How long does a card refund take? | `search_policy` | Cited P02 and gave 5 to 7 business days from approval. | — | Yes |
+
+Scenarios 3 and 4 verify the lower P01 boundary. A delay of exactly 30 minutes earns INR 50, while 29 minutes earns INR 0.
+
+## Single agent or several
+
+- One agent can handle the four tools because the routing rules are short and the tools share one customer session.
+- Keeping validation in one place makes it easy to stop after a failed lookup and audit every tool call.
+- P01 uses fixed thresholds, so the compensation tool can calculate the credit directly.
+- I would split the workflow if issuing payments required separate permissions or policy review needed independent approval.
+- An **Order agent** would validate the ID and pass the verified order ID, promised time and actual time to a **Policy agent**.
+- The **Policy agent** would calculate the delay and pass the order ID, policy citation and eligible credit to a **Payments agent**.
+- The **Payments agent** would check authorization and prior credits before issuing payment, then return the transaction status and reference to the **Order agent**.
+- The **Order agent** would use that status to answer the customer and keep personal conversation history within the support session.
