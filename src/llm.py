@@ -16,7 +16,7 @@ MIN_SCORE = 0.25
 INSUFFICIENT_CONTEXT = "No context retrieved."
 NO_POLICY = "No policy found for this question."
 CONTEXT_SECTION = re.compile(r"^## Context[ \t]*\n(.*?)(?=^## Constraint[ \t]*$|\Z)", re.M | re.S)
-SOURCE_TAG = re.compile(r"^(P\d+|\[(?:P\d+|MEMORY)\])(?=\s|$)[ \t]*", re.M)
+SOURCE_TAG = re.compile(r"^(P\d+|\[(?:P\d+|MEMORY|TOOLS)\])(?=\s|$)[ \t]*", re.M)
 
 
 def build_prompt(

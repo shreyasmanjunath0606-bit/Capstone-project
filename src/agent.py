@@ -1,0 +1,157 @@
+"""Rule-based customer support agent."""
+import json
+import re
+
+if __package__:
+    from .llm import MIN_SCORE, build_prompt, mock_llm
+    from .text import classify_ticket
+    from .tools import check_delay_compensation, get_order_details, predict_refund_risk, search_policy
+else:
+    from llm import MIN_SCORE, build_prompt, mock_llm
+    from text import classify_ticket
+    from tools import check_delay_compensation, get_order_details, predict_refund_risk, search_policy
+
+
+ORDER_ID = re.compile(r"ORD[0-9]{6}")
+# Capture malformed candidates too, without treating the word "order" as an ID.
+CANDIDATE = re.compile(r"\bORD(?!er(?:s|ed|ing)?\b)[\w-]*\b", re.I)
+DELAY = re.compile(r"\b(late|lateness|later|delay\w*|compensat\w*|eta|overdue|wallet credit|how much do i get)\b", re.I)
+RECALL = re.compile(
+    r"\b(remember|recall|remind|(?:previous|first|last) (?:message|question|turn)|"
+    r"what (?:did|have) i|what(?: was| is|'s) my (?:order (?:id|number)|city|membership level)|"
+    r"what do you know about me|which order|(?:mentioned|shared|said|asked) earlier)\b", re.I
+)
+QUESTION = re.compile(
+    r"\?|\b(what|when|why|how|can|could|should|do i|is there|policy|policies|"
+    r"rules?|eligible|refunds?|cancel\w*|coupons?|promo|discounts?|fees?|"
+    r"gold|escalat\w*|cash on delivery|cod|benefits?)\b", re.I
+)
+POLICY_TOPICS = {
+    "app_or_account": r"app|account|phone|mobile|login",
+    "food_quality": r"cold|soggy|spoiled|quality",
+    "late_delivery": r"wait|waiting|arrived",
+    "payment_failure": r"payment|debited|charged|upi",
+    "refund_status": r"money|reimbursement",
+    "wrong_or_missing_item": r"wrong|missing|forgot",
+}
+
+
+def _perceive(message):
+    match = CANDIDATE.search(message)
+    category, _ = classify_ticket(message) if message.strip() else (None, None)
+    return {"text": message, "order_id": match.group().upper() if match else None,
+            "category": category}
+
+
+def _recall(message, session):
+    history = session.get("history", [])
+    if re.search(r"\b(say|said|ask|asked|message|question|turn|told|tell you)\b", message, re.I):
+        turns = history if re.search(r"\bfirst\b", message, re.I) else reversed(history)
+        for turn in turns:
+            if turn["role"] == "user":
+                return turn["content"]
+        return "No earlier message in this session."
+    facts = session.get("key_facts", {})
+    return ", ".join(f"{key}: {value}" for key, value in facts.items()) or "No facts remembered yet."
+
+
+def _plan(ticket, session):
+    text = ticket["text"]
+    recall = bool(RECALL.search(text))
+    delay = bool(DELAY.search(text))
+    order_id = ticket["order_id"]
+    if not order_id and delay:
+        order_id = session.get("key_facts", {}).get("order_id")
+    if not text.strip():
+        return [], "Please enter a message."
+    if order_id and not ORDER_ID.fullmatch(order_id):
+        return [], "Please use an order ID like ORD001627."
+
+    steps = []
+    if order_id:
+        args = {"order_id": order_id}
+        steps.extend([
+            ("Look up the order.", "get_order_details", args),
+            ("Apply P01 to the delivery delay.", "check_delay_compensation", args),
+            ("Estimate refund risk for this order.", "predict_refund_risk", args),
+        ])
+    topic = POLICY_TOPICS.get(ticket["category"])
+    complaint = topic and re.search(rf"\b(?:{topic})\b", text, re.I)
+    policy_request = re.search(r"\b(polic(?:y|ies)|rules?|eligible|refunds?|compensation)\b", text, re.I)
+    if policy_request or (not recall and (QUESTION.search(text) or complaint or (delay and not order_id))):
+        steps.append(("Find relevant handbook sections.", "search_policy", {"query": text}))
+    if recall:
+        steps.insert(0, ("Recall session information.", "recall", {"message": text}))
+    return steps, None
+
+
+def _context(ticket, results):
+    chunks = []
+    if "recall" in results:
+        chunks.append({"source": "MEMORY", "text": " ".join(results["recall"].split())})
+    policies = results.get("search_policy", [])
+    if policies and policies[0]["score"] < MIN_SCORE:
+        policies = []
+    compensation = results.get("check_delay_compensation")
+    details = results.get("get_order_details", {})
+    if "error" in details:
+        chunks.append({"source": "[TOOLS]", "text": details["error"]})
+    elif compensation and "error" not in compensation:
+        order_id = results["get_order_details"]["order id"]
+        summary = {
+            "policy_id": "P01",
+            "text": (f"Order {order_id} had a delay of {compensation['delay min']} minutes. "
+                     f"The wallet credit is INR {compensation['compensation inr']}."),
+        }
+        if DELAY.search(ticket["text"]) or not policies:
+            chunks.append(summary)
+        else:
+            policies = [*policies, summary]
+    chunks.extend(policies)
+    for name, result in results.items():
+        if name not in {"recall", "search_policy"}:
+            chunks.append({"source": "[TOOLS]", "text": f"{name} {json.dumps(result, default=str)}"})
+    return chunks
+
+
+def run_agent(message, session):
+    """Run one support turn, updating the caller's session dictionary."""
+    ticket = _perceive(message)
+    steps, error = _plan(ticket, session)
+    if error:
+        return {"answer": error, "trace": [
+            {"thought": "Validate the request.", "action": "validate",
+             "action_input": ticket, "observation": error}
+        ]}
+
+    tools = {
+        "get_order_details": get_order_details,
+        "check_delay_compensation": check_delay_compensation,
+        "predict_refund_risk": predict_refund_risk,
+        "search_policy": search_policy,
+        "recall": lambda message: _recall(message, session),
+    }
+    results, trace = {}, []
+    for thought, name, args in steps:
+        result = tools[name](**args)
+        if name == "get_order_details":
+            # Convert pandas scalar values to JSON-compatible Python values.
+            result = {key: value.item() if hasattr(value, "item") else value
+                      for key, value in result.items()}
+        results[name] = result
+        trace.append({"thought": thought, "action": name, "action_input": args,
+                      "observation": result})
+
+    prompt = build_prompt(message, _context(ticket, results), history=None)
+    answer = mock_llm(prompt)
+    details = results.get("get_order_details", {})
+    if "order id" in details:
+        session.setdefault("key_facts", {}).update(
+            order_id=details["order id"], city=details["city"],
+            membership_level=details["membership level"]
+        )
+    session.setdefault("history", []).extend([
+        {"role": "user", "content": message},
+        {"role": "assistant", "content": answer},
+    ])
+    return {"answer": answer, "trace": trace}
