@@ -39,7 +39,8 @@ def build_prompt(
         if isinstance(message, str):
             context.append(f"[MEMORY] {message}")
         else:
-            context.append(f"[MEMORY] {message['role']}: {message['content']}")
+            text = message.get("text", message.get("content", ""))
+            context.append(f"[MEMORY] {message['role']}: {' '.join(text.split())}")
 
     return SYSTEM_PROMPT.read_text(encoding="utf-8").format(
         query=" ".join(query.split()),

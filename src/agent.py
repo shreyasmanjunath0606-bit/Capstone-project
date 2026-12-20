@@ -3,11 +3,13 @@ import json
 import re
 
 if __package__:
-    from .llm import MIN_SCORE, build_prompt, mock_llm
+    from .llm import INSUFFICIENT_CONTEXT, MIN_SCORE, build_prompt, mock_llm
+    from .memory import Memory
     from .text import classify_ticket
     from .tools import check_delay_compensation, get_order_details, predict_refund_risk, search_policy
 else:
-    from llm import MIN_SCORE, build_prompt, mock_llm
+    from llm import INSUFFICIENT_CONTEXT, MIN_SCORE, build_prompt, mock_llm
+    from memory import Memory
     from text import classify_ticket
     from tools import check_delay_compensation, get_order_details, predict_refund_risk, search_policy
 
@@ -18,7 +20,8 @@ CANDIDATE = re.compile(r"\bORD(?!er(?:s|ed|ing)?\b)[\w-]*\b", re.I)
 DELAY = re.compile(r"\b(late|lateness|later|delay\w*|compensat\w*|eta|overdue|wallet credit|how much do i get)\b", re.I)
 RECALL = re.compile(
     r"\b(remember|recall|remind|(?:previous|first|last) (?:message|question|turn)|"
-    r"what (?:did|have) i|what(?: was| is|'s) my (?:order (?:id|number)|city|membership level)|"
+    r"what (?:did|have) i|what(?: was| is|'s) my (?:name|order (?:id|number)|city|membership level)|"
+    r"where am i from|which city|who am i|what city|my name again|"
     r"what do you know about me|which order|(?:mentioned|shared|said|asked) earlier)\b", re.I
 )
 QUESTION = re.compile(
@@ -40,7 +43,8 @@ def _perceive(message, session):
     match = CANDIDATE.search(message)
     order_id = match.group().upper() if match else None
     if not order_id and DELAY.search(message):
-        order_id = session.get("key_facts", {}).get("order_id")
+        facts = session.key_facts if isinstance(session, Memory) else session.get("key_facts", {})
+        order_id = facts.get("order_id", None)
     return {"text": message, "order_id": order_id, "category": None}
 
 
@@ -51,15 +55,41 @@ def _validate(ticket):
         return "Please enter ORD followed by six digits, for example ORD001627."
 
 
-def _recall(message, session):
-    history = session.get("history", [])
+def _session_memory(session):
+    """Accept a Memory instance or the original dictionary session."""
+    if isinstance(session, Memory):
+        return session
+    memory = session.get("memory", None)
+    if memory is None:
+        memory = Memory()
+        for turn in session.get("history", []):
+            role = "user" if turn["role"] == "user" else "AI"
+            memory.add_turn(role, turn.get("text", turn.get("content", "")))
+        memory.key_facts.update(session.get("key_facts", {}))
+        session.update(memory=memory, history=memory.buffer, key_facts=memory.key_facts)
+    return memory
+
+
+def _recall(message, memory, matches):
+    facts = memory.key_facts
+    if re.search(r"\bwhich order\b", message, re.I) and re.search(r"\bmy name\b", message, re.I):
+        order = facts.get("order_id", "unknown")
+        name = facts.get("name", "unknown")
+        return f"Your order was {order} and your name is {name}."
+    if re.search(r"\b(about|regarding|related to)\b", message, re.I) and matches and not re.search(
+        r"\babout me\b", message, re.I
+    ):
+        return matches[0]["text"]
     if re.search(r"\b(say|said|ask|asked|message|question|turn|told|tell you)\b", message, re.I):
-        turns = history if re.search(r"\bfirst\b", message, re.I) else reversed(history)
+        turns = memory.buffer if re.search(r"\bfirst\b", message, re.I) else reversed(memory.buffer)
         for turn in turns:
             if turn["role"] == "user":
-                return turn["content"]
+                return turn["text"]
         return "No earlier message in this session."
-    facts = session.get("key_facts", {})
+    for key, pattern in (("name", r"\bname\b"), ("city", r"\bcity\b|where am i from"),
+                         ("order_id", r"\border\b"), ("membership_level", r"\bmembership\b")):
+        if re.search(pattern, message, re.I):
+            return str(facts.get(key, f"I don't have your {key.replace('_', ' ')} yet."))
     return ", ".join(f"{key}: {value}" for key, value in facts.items()) or "No facts remembered yet."
 
 
@@ -112,7 +142,7 @@ def _context(ticket, results):
 
 
 def run_agent(message, session):
-    """Run one support turn, updating the caller's session dictionary."""
+    """Run one support turn with a Memory instance or session dictionary."""
     ticket = _perceive(message, session)
     error = _validate(ticket)
     if error:
@@ -136,11 +166,14 @@ def run_agent(message, session):
         results["get_order_details"] = details
 
     ticket["category"], _ = classify_ticket(message)
+    memory = _session_memory(session)
+    matches = memory.recall(message)
+    history = memory.history_for_prompt()
     tools = {
         "check_delay_compensation": check_delay_compensation,
         "predict_refund_risk": predict_refund_risk,
         "search_policy": search_policy,
-        "recall": lambda message: _recall(message, session),
+        "recall": lambda message: _recall(message, memory, matches),
     }
     for thought, name, args in _plan(ticket):
         result = tools[name](**args)
@@ -148,16 +181,23 @@ def run_agent(message, session):
         trace.append({"thought": thought, "action": name, "action_input": args,
                       "observation": result})
 
-    prompt = build_prompt(message, _context(ticket, results), history=None)
-    answer = mock_llm(prompt)
+    memory.add_turn("user", message)
     details = results.get("get_order_details", {})
     if "order id" in details:
-        session.setdefault("key_facts", {}).update(
-            order_id=details["order id"], city=details["city"],
-            membership_level=details["membership level"]
-        )
-    session.setdefault("history", []).extend([
-        {"role": "user", "content": message},
-        {"role": "assistant", "content": answer},
-    ])
+        memory.key_facts["membership_level"] = details["membership level"]
+
+    chunks = _context(ticket, results)
+    if not chunks and re.match(r"^\s*(hi|hello|hey)\b", message, re.I):
+        name = memory.key_facts.get("name", "there")
+        chunks.append({"source": "MEMORY", "text": f"Hi {name}! How can I help?"})
+    if not chunks:
+        # Keep the mock's fallback when background memory is the only context.
+        chunks.append({"source": INSUFFICIENT_CONTEXT, "text": ""})
+    chunks.append({"source": "MEMORY", "text": f"Key facts: {json.dumps(memory.key_facts)}"})
+    for match in matches:
+        text = " ".join(match["text"].split())
+        chunks.append({"source": "MEMORY", "text": f"Recalled turn {match['turn']}: {text}"})
+    prompt = build_prompt(message, chunks, history=history)
+    answer = mock_llm(prompt)
+    memory.add_turn("AI", answer)
     return {"answer": answer, "trace": trace}

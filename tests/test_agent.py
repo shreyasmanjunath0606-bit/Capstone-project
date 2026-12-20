@@ -3,11 +3,14 @@ import unittest
 from unittest.mock import patch
 
 from src import agent
+from src.memory import Memory
 
 
 class AgentTests(unittest.TestCase):
     def setUp(self):
         self.session = {}
+        encoder = self.enterContext(patch("src.memory._encoder")).return_value
+        encoder.encode.side_effect = lambda text: [1, 0] if "pizza" in text else [0, 1]
         fixtures = {
             "classify_ticket": ("food_quality", 0.99),
             "get_order_details": {"order id": "ORD001627", "city": "Mumbai",
@@ -45,6 +48,45 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(result["answer"].endswith("[MEMORY]"))
         result = agent.run_agent("What did I ask earlier?", self.session)
         self.assertEqual(result["answer"], "What is my order ID? [MEMORY]")
+
+    def test_prompt_contains_all_memory_sources(self):
+        memory = Memory()
+        memory.add_turn("user", "My name is Meera from Pune. My pizza was cold.")
+        memory.add_turn("AI", "reply " * 150)
+        memory.add_turn("user", "Check my payment")
+        memory.add_turn("AI", "Payment received")
+        with patch.object(agent, "mock_llm", wraps=agent.mock_llm) as llm:
+            result = agent.run_agent("What did I say about pizza?", memory)
+        prompt = llm.call_args.args[0]
+        self.assertIn("pizza was cold", result["answer"])
+        self.assertIn('[MEMORY] Key facts: {"name": "Meera", "city": "Pune"}', prompt)
+        self.assertIn("[MEMORY] Recalled turn 1: My name is Meera", prompt)
+        self.assertIn("[MEMORY] user: Check my payment", prompt)
+        self.assertIn("[MEMORY] AI: Payment received", prompt)
+        self.assertNotIn("reply reply", prompt)
+        self.assertEqual(memory.buffer[-1], {"role": "AI", "text": result["answer"]})
+        self.assertEqual(len(memory.vector_memory), 3)
+
+    def test_missing_and_stated_facts(self):
+        memory = Memory()
+        self.assertIn("don't have", agent.run_agent("What is my name?", memory)["answer"])
+        agent.run_agent("I am Riya from Jaipur. Check ORD001627", memory)
+        self.assertEqual(agent.run_agent("Where am I from?", memory)["answer"], "Jaipur [MEMORY]")
+        self.assertEqual(agent.run_agent("What is my name?", memory)["answer"], "Riya [MEMORY]")
+
+    def test_combined_facts_after_history_window_expires(self):
+        memory = Memory()
+        memory.add_turn("user", "I am Aarav from Pune.")
+        memory.add_turn("user", "My order ORD000266 was very late.")
+        memory.add_turn("AI", "reply " * 150)
+        self.assertEqual(len(memory.history_for_prompt()), 1)
+        with patch.object(memory, "recall", return_value=[]):
+            result = agent.run_agent(
+                "Remind me which order I complained about and what is my name?", memory
+            )
+        self.assertIn("Aarav", result["answer"])
+        self.assertIn("ORD000266", result["answer"])
+        self.assertTrue(result["answer"].endswith("[MEMORY]"))
 
     def test_invalid_input_does_not_use_remembered_order(self):
         session = {"key_facts": {"order_id": "ORD001627"}}
