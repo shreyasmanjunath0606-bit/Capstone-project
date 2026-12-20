@@ -48,9 +48,31 @@ class AgentTests(unittest.TestCase):
 
     def test_invalid_input_does_not_use_remembered_order(self):
         session = {"key_facts": {"order_id": "ORD001627"}}
-        for message in ("   ", "Late ORD123", "Refund ORD1234567", "ORD12ABC3"):
+        for message in ("", "   ", "ORD00026", "Late ORD123", "Refund ORD1234567", "ORD12ABC3"):
             result = agent.run_agent(message, session)
             self.assertEqual(result["trace"][0]["action"], "validate")
+            self.assertIn("Please", result["answer"])
         agent.get_order_details.assert_not_called()
+        agent.classify_ticket.assert_not_called()
+        agent.check_delay_compensation.assert_not_called()
+        agent.predict_refund_risk.assert_not_called()
         agent.search_policy.assert_not_called()
-        self.assertNotIn("history", session)
+        self.assertEqual(session, {"key_facts": {"order_id": "ORD001627"}})
+
+    def test_unknown_order_stops_after_one_lookup(self):
+        agent.get_order_details.return_value = {"error": "Order not found"}
+        session = {"key_facts": {"order_id": "ORD001627"}}
+        with patch.object(agent, "_recall") as recall, patch.object(agent, "mock_llm") as llm:
+            result = agent.run_agent("Remember the refund policy for ORD999999?", session)
+            recall.assert_not_called()
+            llm.assert_not_called()
+        agent.get_order_details.assert_called_once_with(order_id="ORD999999")
+        agent.classify_ticket.assert_not_called()
+        agent.check_delay_compensation.assert_not_called()
+        agent.predict_refund_risk.assert_not_called()
+        agent.search_policy.assert_not_called()
+        self.assertEqual(len(result["trace"]), 1)
+        self.assertEqual(result["trace"][0]["action"], "get_order_details")
+        self.assertEqual(result["trace"][0]["observation"], {"error": "Order not found"})
+        self.assertIn("Sorry", result["answer"])
+        self.assertEqual(session, {"key_facts": {"order_id": "ORD001627"}})

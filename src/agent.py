@@ -36,11 +36,19 @@ POLICY_TOPICS = {
 }
 
 
-def _perceive(message):
+def _perceive(message, session):
     match = CANDIDATE.search(message)
-    category, _ = classify_ticket(message) if message.strip() else (None, None)
-    return {"text": message, "order_id": match.group().upper() if match else None,
-            "category": category}
+    order_id = match.group().upper() if match else None
+    if not order_id and DELAY.search(message):
+        order_id = session.get("key_facts", {}).get("order_id")
+    return {"text": message, "order_id": order_id, "category": None}
+
+
+def _validate(ticket):
+    if not ticket["text"].strip():
+        return "Please enter a message so I can help."
+    if ticket["order_id"] and not ORDER_ID.fullmatch(ticket["order_id"]):
+        return "Please enter ORD followed by six digits, for example ORD001627."
 
 
 def _recall(message, session):
@@ -55,23 +63,15 @@ def _recall(message, session):
     return ", ".join(f"{key}: {value}" for key, value in facts.items()) or "No facts remembered yet."
 
 
-def _plan(ticket, session):
+def _plan(ticket):
     text = ticket["text"]
     recall = bool(RECALL.search(text))
     delay = bool(DELAY.search(text))
     order_id = ticket["order_id"]
-    if not order_id and delay:
-        order_id = session.get("key_facts", {}).get("order_id")
-    if not text.strip():
-        return [], "Please enter a message."
-    if order_id and not ORDER_ID.fullmatch(order_id):
-        return [], "Please use an order ID like ORD001627."
-
     steps = []
     if order_id:
         args = {"order_id": order_id}
         steps.extend([
-            ("Look up the order.", "get_order_details", args),
             ("Apply P01 to the delivery delay.", "check_delay_compensation", args),
             ("Estimate refund risk for this order.", "predict_refund_risk", args),
         ])
@@ -82,7 +82,7 @@ def _plan(ticket, session):
         steps.append(("Find relevant handbook sections.", "search_policy", {"query": text}))
     if recall:
         steps.insert(0, ("Recall session information.", "recall", {"message": text}))
-    return steps, None
+    return steps
 
 
 def _context(ticket, results):
@@ -93,10 +93,7 @@ def _context(ticket, results):
     if policies and policies[0]["score"] < MIN_SCORE:
         policies = []
     compensation = results.get("check_delay_compensation")
-    details = results.get("get_order_details", {})
-    if "error" in details:
-        chunks.append({"source": "[TOOLS]", "text": details["error"]})
-    elif compensation and "error" not in compensation:
+    if compensation and "error" not in compensation:
         order_id = results["get_order_details"]["order id"]
         summary = {
             "policy_id": "P01",
@@ -116,28 +113,37 @@ def _context(ticket, results):
 
 def run_agent(message, session):
     """Run one support turn, updating the caller's session dictionary."""
-    ticket = _perceive(message)
-    steps, error = _plan(ticket, session)
+    ticket = _perceive(message, session)
+    error = _validate(ticket)
     if error:
         return {"answer": error, "trace": [
             {"thought": "Validate the request.", "action": "validate",
              "action_input": ticket, "observation": error}
         ]}
 
+    results, trace = {}, []
+    order_id = ticket["order_id"]
+    if order_id:
+        details = get_order_details(order_id=order_id)
+        # Convert pandas scalar values to JSON-compatible Python values.
+        details = {key: value.item() if hasattr(value, "item") else value
+                   for key, value in details.items()}
+        trace.append({"thought": "Verify the order exists.", "action": "get_order_details",
+                      "action_input": {"order_id": order_id}, "observation": details})
+        if "error" in details:
+            return {"answer": f"Sorry, I couldn't find order {order_id}. Please check the ID and try again.",
+                    "trace": trace}
+        results["get_order_details"] = details
+
+    ticket["category"], _ = classify_ticket(message)
     tools = {
-        "get_order_details": get_order_details,
         "check_delay_compensation": check_delay_compensation,
         "predict_refund_risk": predict_refund_risk,
         "search_policy": search_policy,
         "recall": lambda message: _recall(message, session),
     }
-    results, trace = {}, []
-    for thought, name, args in steps:
+    for thought, name, args in _plan(ticket):
         result = tools[name](**args)
-        if name == "get_order_details":
-            # Convert pandas scalar values to JSON-compatible Python values.
-            result = {key: value.item() if hasattr(value, "item") else value
-                      for key, value in result.items()}
         results[name] = result
         trace.append({"thought": thought, "action": name, "action_input": args,
                       "observation": result})
