@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import joblib
+import numpy as np
 import pandas as pd
 
 if __package__:
@@ -47,14 +48,16 @@ def _probabilities(orders):
     return model.predict_proba(inputs)[:, 1]
 
 
-def predict_one(order_dict):
+def predict_one(order_dict) -> float:
     """Return the champion's refund probability for one cleaned order."""
     return float(_probabilities(pd.DataFrame([order_dict]))[0])
 
 
-def predict_batch(input_csv, output_csv):
-    """Keep cleaned orders in input order and append probability and risk flag."""
+def predict_batch(input_csv, output_csv) -> np.ndarray:
+    """Write scored orders and return a 1-D array of probabilities in input order."""
     orders = pd.read_csv(input_csv)
-    orders["risk_probability"] = _probabilities(orders) if len(orders) else []
-    orders["predicted_risky"] = orders["risk_probability"] >= RISK_THRESHOLD
+    probabilities = _probabilities(orders).astype(float) if len(orders) else np.empty(0)
+    orders["risk_probability"] = probabilities
+    orders["predicted_risky"] = probabilities >= RISK_THRESHOLD
     orders.to_csv(output_csv, index=False)
+    return probabilities

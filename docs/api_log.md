@@ -345,6 +345,70 @@ Missing fields, blank messages, invalid values and unknown customers such as `C9
 
 Each session has one in-memory conversation per worker. Restarting the process clears it. There is no expiration or authentication. Anyone who reuses a session ID can access its history, and traces can contain order details. Keep this demo local and use synthetic data.
 
+## Batch versus real-time prediction
+
+I timed [the Python functions](../src/predict.py) directly on the same machine and model version (v2), excluding HTTP. After one untimed warm-up, I timed 100 sequential calls on cleaned orders sampled without replacement with seed 42. I prepared the dictionaries before starting each timer. The one batch call included reading the entire CSV and writing the scored file. Both modes include loading the prediction pipeline and customer segments on each call.
+
+| Mode | Calls | Orders | Total time (ms) | Average per call (ms) | Per order (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Real-time `predict_one` | 100 | 100 | 3,962.2172 | 39.622172 | 39.622172 |
+| Batch `predict_batch` | 1 | 4,000 | 194.5527 | 194.5527 | 0.048638175 |
+
+The 100 timed predictions matched their entries in the returned array exactly. In a separate check, I disabled the CSV writer and compared all 4,000 batch scores with individual predictions. The maximum absolute difference was zero, within the `1e-9` tolerance. The [regression test](../tests/test_predict.py) repeats this check on 20 sampled orders.
+
+The timed batch preserved the input order. After reading the output CSV back, all 4,000 probabilities matched the returned array within `1e-6` and every flag matched the inclusive 0.20 cutoff.
+
+### Choosing a mode
+
+- Use `predict_one` when a customer asks about a delivered order in live chat. The agent can score that order immediately while the conversation is open.
+- Use `predict_batch` each night to score completed deliveries for proactive follow-up. Load the model once for the whole file, then sort the scores to prioritize reviews.
+- Send flagged orders to a care reviewer in either mode. The risk score estimates whether someone will request a refund and cannot determine eligibility.
+
+<details>
+<summary>Reproduce the timing from the repository root</summary>
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter_ns
+
+import numpy as np
+import pandas as pd
+
+from src.predict import RISK_THRESHOLD, predict_batch, predict_one
+
+source = Path("data/processed/orders_clean.csv")
+orders = pd.read_csv(source)
+sample = orders.sample(n=100, random_state=42)
+records = sample.to_dict("records")
+predict_one(records[0])  # Warm up imports before timing either mode.
+singles = []
+elapsed = []
+for record in records:
+    start = perf_counter_ns()
+    score = predict_one(record)
+    elapsed.append(perf_counter_ns() - start)
+    singles.append(score)
+
+with TemporaryDirectory() as directory:
+    output = Path(directory) / "scored.csv"
+    start = perf_counter_ns()
+    batch = predict_batch(source, output)
+    batch_ms = (perf_counter_ns() - start) / 1e6
+    saved = pd.read_csv(output)
+
+print("Single total and mean (ms)", sum(elapsed) / 1e6, np.mean(elapsed) / 1e6)
+print("Batch count, total and mean (ms)", len(batch), batch_ms, batch_ms / len(batch))
+print("Max absolute difference in memory", np.max(np.abs(batch[sample.index] - singles)))
+print("Max absolute difference on disk", np.max(np.abs(batch - saved.risk_probability)))
+np.testing.assert_allclose(batch[sample.index], singles, atol=1e-9, rtol=0)
+np.testing.assert_allclose(saved.risk_probability, batch, atol=1e-6, rtol=0)
+assert saved.order_id.equals(orders.order_id)
+assert (saved.predicted_risky == (batch >= RISK_THRESHOLD)).all()
+```
+
+</details>
+
 ## Proposed monitoring plan
 
 The following checks are planned. The app does not currently collect these metrics or send alerts. Record aggregate counts by route, model version and time window. Exclude message bodies, session IDs and raw traces from operational logs.
