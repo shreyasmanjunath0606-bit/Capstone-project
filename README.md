@@ -7,6 +7,19 @@ Windows
 Python 3.12
 Git
 
+## Run the customer care API
+
+From the repository root with your Python environment activated, run
+
+```powershell
+python -m pip install -r requirements.txt
+python -m uvicorn app:app
+```
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) to try the four routes. The first ticket or conversation needs the `all-MiniLM-L6-v2` encoder in the local Hugging Face cache or network access to download it. Use one worker to keep follow-up messages in the same process.
+
+Run `python -m unittest discover -s tests -v` for the test suite. See the [API log and monitoring plan](docs/api_log.md) for sample requests, observed results and limits.
+
 
 How to reproduce:
 mkdir capstone

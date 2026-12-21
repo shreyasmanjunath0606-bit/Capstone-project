@@ -11,8 +11,8 @@ def build_features(df):
     df["order_date"] = pd.to_datetime(df["order_date"])
 
     df["order_month"] = df["order_date"].dt.month
-    df["day_of_week"] = df["order_date"].dt.dayofweek
-    df["is_weekend"] = df["order_date"].dt.dayofweek >= 5
+    df["day_of_week"] = df["order_date"].dt.day_of_week
+    df["is_weekend"] = df["day_of_week"] >= 5
     df["delay_min"] = df["actual_delivery_min"] - df["promised_eta_min"]
     df["delay_ratio"] = df["delay_min"] / df["promised_eta_min"]
     df["value_per_item"] = df["order_value_inr"]/df["items_count"]

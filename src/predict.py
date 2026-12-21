@@ -9,12 +9,17 @@ else:
     from features import DUMMY_COLUMNS, build_features
 
 ROOT = Path(__file__).resolve().parents[1]
+MODEL_VERSION = "v2"
 
 # Flag refund probabilities at or above this cutoff (INR 15 per FP, INR 120 per FN).
 RISK_THRESHOLD = 0.2
 
 
-def load_model(version="v2"):
+class UnknownCustomerError(ValueError):
+    """The order cannot be scored without a customer segment."""
+
+
+def load_model(version=MODEL_VERSION):
     """Load the fitted preprocessing and classifier pipeline for v1 or v2."""
     version = str(version).lower().removeprefix("v")
     if version not in {"1", "2"}:
@@ -30,7 +35,7 @@ def _probabilities(orders):
     features = build_features(orders)
     features["segment"] = orders["customer_id"].map(segments)
     if features["segment"].isna().any():
-        raise ValueError("Missing or unknown customer_id in customer_segments.csv lookup")
+        raise UnknownCustomerError("Missing or unknown customer_id in customer_segments.csv lookup")
 
     # A single order produces only one dummy column per categorical field.
     expected = model.feature_names_in_
