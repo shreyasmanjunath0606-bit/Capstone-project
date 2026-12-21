@@ -1,23 +1,33 @@
-# Customer care API
+# Customer care API request log
 
-Run `python -m uvicorn app:app` from the repository root. Submit the JSON below through [Swagger UI](http://127.0.0.1:8000/docs). The service uses the saved [refund model](../models/model_registry.md), [ticket classifier](text_report.md) and [support agent](agent_report.md).
+## Local server
 
-## Local checks on 2026-12-21
+I started Uvicorn from the repository root in PowerShell. Port 8000 was occupied, so I used port 8765. Offline mode uses the locally cached MiniLM encoder.
 
-I used FastAPI's in-process test client with the saved models, processed data and a cached MiniLM encoder. The agent used the repository's rule-based planner and `mock_llm`. These checks cover local inference and session behavior. They do not measure production latency or accuracy.
+```powershell
+$env:HF_HUB_OFFLINE = '1'
+.\.venv\Scripts\python.exe -B -m uvicorn app:app --host 127.0.0.1 --port 8765
+```
 
-| Request | Observed result |
-| --- | --- |
-| `GET /health` | HTTP 200 with `{"status":"ok","model_version":"v2"}`. This checks liveness and reports the configured risk model version. It does not load or test every model. |
-| `POST /predict-risk` with the first cleaned order | HTTP 200 with `{"risk_probability":0.2537590265274048,"threshold":0.2,"flag":true}`. The flag includes probabilities equal to the threshold. |
-| `POST /triage` with `{"text":"My food is an hour late."}` | HTTP 200 with category `late_delivery` and confidence `0.9857268929481506`. Confidence is the classifier's uncalibrated softmax score. |
-| `POST /ask` with `{"session_id":"demo","message":"Check ORD001627"}` | HTTP 200. The answer reported a 24-minute delay and INR 0 wallet credit under P01. The trace contained the order lookup, compensation check and risk prediction. |
-| `POST /ask` with `{"session_id":"demo","message":"What is my order ID?"}` | The answer was `ORD001627 [MEMORY]`. Repeating the question with session `other` returned no remembered order. |
-| `POST /ask` with `{"session_id":"demo","message":"When will my refund arrive?"}` | The agent retrieved P02 and cited it in the answer. |
+The run began at `2026-12-21T19:27:05+05:30`. The initial `GET /health` returned HTTP 200 in 56.90 ms with `{"status":"ok","model_version":"v2"}`. This checks liveness and reports the configured [refund model](../models/model_registry.md) version.
 
-### Example risk request
+## Timing and results
 
-This example uses the required fields from order `ORD001627`. The API ignores extra fields such as `order_id` and `refund_requested`. The predictor looks up the segment using `customer_id`. Since the model uses actual delivery time, use it after delivery.
+I sent the requests sequentially over HTTP to `http://127.0.0.1:8765` using Python's `http.client`. Each call opened a new connection. I measured elapsed time with `time.perf_counter_ns()` from just before sending the request until the client finished reading the response body. Times include connection setup and any model loading during the call. Each value is a single observation rounded to two decimal places.
+
+| POST endpoint | First call | Second call | Invalid call |
+| --- | ---: | ---: | ---: |
+| `/predict-risk` | 315.15 ms (HTTP 200) | 41.28 ms (HTTP 200) | 7.77 ms (HTTP 422) |
+| `/triage` | 8871.76 ms (HTTP 200) | 25.27 ms (HTTP 200) | 3.92 ms (HTTP 422) |
+| `/ask` | 431.10 ms (HTTP 200) | 55.95 ms (HTTP 200) | 4.10 ms (HTTP 422) |
+
+## POST /predict-risk
+
+The first two requests use the first two rows of [orders_clean.csv](../data/processed/orders_clean.csv), excluding the order ID and refund label. The third repeats the second order with `items_count` set to zero. The model uses actual delivery time and flags scores at or above the threshold.
+
+### 1. Flagged order ORD001627
+
+**Request**
 
 ```json
 {
@@ -43,6 +53,293 @@ This example uses the required fields from order `ORD001627`. The API ignores ex
   "is_high_value_order": true
 }
 ```
+
+**Response** · HTTP 200 · 315.15 ms
+
+```json
+{
+  "risk_probability": 0.2537590265274048,
+  "threshold": 0.2,
+  "flag": true
+}
+```
+
+### 2. Unflagged order ORD001259
+
+**Request**
+
+```json
+{
+  "customer_id": "C0788",
+  "order_date": "2026-06-17",
+  "order_hour": 14,
+  "city": "Jaipur",
+  "city_tier": "Tier-2",
+  "cuisine_category": "North Indian",
+  "membership_level": "Gold",
+  "payment_mode": "UPI",
+  "weather": "Clear",
+  "items_count": 4,
+  "order_value_inr": 276,
+  "delivery_distance_km": 6.5,
+  "promised_eta_min": 44,
+  "actual_delivery_min": 55,
+  "restaurant_rating": 4.1,
+  "customer_age": 21.0,
+  "customer_tenure_days": 633,
+  "orders_last_90d": 21,
+  "avg_order_value_inr": 337,
+  "is_high_value_order": false
+}
+```
+
+**Response** · HTTP 200 · 41.28 ms
+
+```json
+{
+  "risk_probability": 0.035779353231191635,
+  "threshold": 0.2,
+  "flag": false
+}
+```
+
+### 3. Invalid order with zero items
+
+**Request**
+
+```json
+{
+  "customer_id": "C0788",
+  "order_date": "2026-06-17",
+  "order_hour": 14,
+  "city": "Jaipur",
+  "city_tier": "Tier-2",
+  "cuisine_category": "North Indian",
+  "membership_level": "Gold",
+  "payment_mode": "UPI",
+  "weather": "Clear",
+  "items_count": 0,
+  "order_value_inr": 276,
+  "delivery_distance_km": 6.5,
+  "promised_eta_min": 44,
+  "actual_delivery_min": 55,
+  "restaurant_rating": 4.1,
+  "customer_age": 21.0,
+  "customer_tenure_days": 633,
+  "orders_last_90d": 21,
+  "avg_order_value_inr": 337,
+  "is_high_value_order": false
+}
+```
+
+**Response** · HTTP 422 · 7.77 ms
+
+```json
+{
+  "detail": [
+    {
+      "loc": [
+        "body",
+        "items_count"
+      ],
+      "msg": "Input should be greater than 0",
+      "type": "greater_than"
+    }
+  ]
+}
+```
+
+## POST /triage
+
+The first call included loading the cached MiniLM encoder and classifier. The second used the loaded models. Confidence is the classifier's uncalibrated softmax score.
+
+### 4. Late delivery
+
+**Request**
+
+```json
+{
+  "text": "My food is an hour late."
+}
+```
+
+**Response** · HTTP 200 · 8871.76 ms
+
+```json
+{
+  "category": "late_delivery",
+  "confidence": 0.9857268929481506
+}
+```
+
+### 5. Payment failure
+
+**Request**
+
+```json
+{
+  "text": "I paid by UPI and the money was debited, but the order was never confirmed."
+}
+```
+
+**Response** · HTTP 200 · 25.27 ms
+
+```json
+{
+  "category": "payment_failure",
+  "confidence": 0.9849628210067749
+}
+```
+
+### 6. Invalid ticket with empty text
+
+**Request**
+
+```json
+{
+  "text": ""
+}
+```
+
+**Response** · HTTP 422 · 3.92 ms
+
+```json
+{
+  "detail": [
+    {
+      "loc": [
+        "body",
+        "text"
+      ],
+      "msg": "String should have at least 1 character",
+      "type": "string_too_short"
+    }
+  ]
+}
+```
+
+## POST /ask
+
+The first two requests use `demo-01` so the agent can recall the order ID. The last request omits `session_id`. Responses include the full trace returned by the rule-based agent and its `mock_llm` answer when available.
+
+### 7. Order lookup
+
+**Request**
+
+```json
+{
+  "session_id": "demo-01",
+  "message": "Check ORD001627"
+}
+```
+
+**Response** · HTTP 200 · 431.10 ms
+
+```json
+{
+  "answer": "Order ORD001627 had a delay of 24 minutes. The wallet credit is INR 0. [P01]",
+  "trace": [
+    {
+      "thought": "Verify the order exists.",
+      "action": "get_order_details",
+      "action_input": {
+        "order_id": "ORD001627"
+      },
+      "observation": {
+        "order id": "ORD001627",
+        "city": "Mumbai",
+        "payment mode": "UPI",
+        "actual delivery min": 57,
+        "promised eta min": 33,
+        "delay min": 24,
+        "order value": 864,
+        "membership level": "Silver"
+      }
+    },
+    {
+      "thought": "Apply P01 to the delivery delay.",
+      "action": "check_delay_compensation",
+      "action_input": {
+        "order_id": "ORD001627"
+      },
+      "observation": {
+        "delay min": 24,
+        "compensation inr": 0,
+        "policy id": "P01"
+      }
+    },
+    {
+      "thought": "Estimate refund risk for this order.",
+      "action": "predict_refund_risk",
+      "action_input": {
+        "order_id": "ORD001627"
+      },
+      "observation": {
+        "risk_probability": 0.2537590265274048,
+        "predicted_risky": true
+      }
+    }
+  ]
+}
+```
+
+### 8. Follow-up in the same session
+
+**Request**
+
+```json
+{
+  "session_id": "demo-01",
+  "message": "What is my order ID?"
+}
+```
+
+**Response** · HTTP 200 · 55.95 ms
+
+```json
+{
+  "answer": "ORD001627 [MEMORY]",
+  "trace": [
+    {
+      "thought": "Recall session information.",
+      "action": "recall",
+      "action_input": {
+        "message": "What is my order ID?"
+      },
+      "observation": "ORD001627"
+    }
+  ]
+}
+```
+
+### 9. Invalid request without a session ID
+
+**Request**
+
+```json
+{
+  "message": "What is my order ID?"
+}
+```
+
+**Response** · HTTP 422 · 4.10 ms
+
+```json
+{
+  "detail": [
+    {
+      "loc": [
+        "body",
+        "session_id"
+      ],
+      "msg": "Field required",
+      "type": "missing"
+    }
+  ]
+}
+```
+
+## Validation and session limits
 
 Missing fields, blank messages, invalid values and unknown customers such as `C9999` return HTTP 422 with `detail`. For an order reference in a message, the agent returns its `answer` and `trace` with HTTP 422 for a malformed ID and HTTP 404 for an unknown order.
 
